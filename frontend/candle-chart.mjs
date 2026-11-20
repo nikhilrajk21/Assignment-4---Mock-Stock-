@@ -4,15 +4,26 @@ import ChartDecision from './chart-decision.mjs'
 import PaperAutomation from './paper-automation.mjs'
 import PaperAccount from './paper-account.mjs'
 import SavedIndicators from './saved-indicators.mjs'
+import VolumeReference from './volume-reference.mjs'
+import BacktestPanel from './backtest-panel.mjs'
 import './candle-chart.css'
 
 const up = '#087f5b'
 const down = '#c4314b'
 const price = new Intl.NumberFormat('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 8 })
 const shares = new Intl.NumberFormat('en-US')
+const relativeTime = new Intl.RelativeTimeFormat('en-US')
 
 function utcLabel(timestamp) {
   return timestamp.slice(0, 10) + ' ' + timestamp.slice(11, 19) + ' UTC'
+}
+
+function quoteAge(timestamp, now) {
+  const seconds = Math.max(0, Math.floor((now - timestamp) / 1000))
+  if (seconds >= 86400) return relativeTime.format(-Math.floor(seconds / 86400), 'day')
+  if (seconds >= 3600) return relativeTime.format(-Math.floor(seconds / 3600), 'hour')
+  if (seconds >= 60) return relativeTime.format(-Math.floor(seconds / 60), 'minute')
+  return relativeTime.format(-seconds, 'second')
 }
 
 export default {
@@ -27,6 +38,7 @@ export default {
     const now = ref(Date.now())
     const symbol = 'AAPL'
     const replay = ref(false)
+    const paperOrderBusy = ref(false)
     const sessions = shallowRef([])
     const replaySymbol = ref('AAPL')
     const replayStart = ref('')
@@ -227,6 +239,7 @@ export default {
     }
 
     async function replayFrame(step, selection = frame.value?.selection) {
+      if (paperOrderBusy.value) return
       const range = selection ?? {
         symbol: replaySymbol.value,
         start: replayStart.value ? replayStart.value + ':00Z' : '',
@@ -268,7 +281,9 @@ export default {
       chart = createChart(container.value, {
         autoSize: true,
         timeScale: { timeVisible: true, secondsVisible: false },
-        layout: { attributionLogo: false },
+        layout: { attributionLogo: false, textColor: '#52647a', fontFamily: 'Geist, system-ui, sans-serif' },
+        grid: { vertLines: { visible: false }, horzLines: { color: '#e5ebf3' } },
+        rightPriceScale: { borderColor: '#dfe6f0' },
       })
       prices = chart.addSeries(CandlestickSeries, {
         upColor: up, downColor: down, wickUpColor: up, wickDownColor: down,
@@ -315,38 +330,66 @@ export default {
       } : {}),
     } : null
 
-    return () => h('section', { class: 'candle-chart', 'aria-labelledby': 'candle-title' }, [
-      h('h2', { id: 'candle-title' }, 'Price and trading volume'),
-      h('p', (replay.value ? frame.value?.selection.symbol ?? replaySymbol.value : symbol) + ' · ' + source.value),
-      h('button', {
-        type: 'button',
-        onClick: () => replay.value ? exitReplay() : enterReplay(),
-      }, replay.value ? 'Return to market chart' : 'Replay recorded session'),
-      replay.value && h('div', [
-        h('label', { for: 'replay-session' }, 'Recorded session'),
-        h('select', {
-          id: 'replay-session',
-          onChange: event => chooseSession(Number(event.target.value)),
-        }, sessions.value.map((session, index) => h('option', { value: index },
-          session.symbol + ' · ' + utcLabel(new Date(session.start).toISOString())))),
-        h('label', { for: 'replay-start' }, 'Start (UTC)'),
-        h('input', {
-          id: 'replay-start', type: 'datetime-local', value: replayStart.value,
-          onInput: event => { replayStart.value = event.target.value },
-        }),
-        h('label', { for: 'replay-end' }, 'End (UTC)'),
-        h('input', {
-          id: 'replay-end', type: 'datetime-local', value: replayEnd.value,
-          onInput: event => { replayEnd.value = event.target.value },
-        }),
-        h('button', { type: 'button', onClick: () => replayFrame(1, null) }, 'Start replay'),
-        frame.value?.total > 0 && h('div', [
+    function renderHeader() {
+      const ticker = replay.value ? frame.value?.selection.symbol ?? replaySymbol.value : symbol
+      const mode = replay.value ? 'Replay' : source.value.startsWith('Synthetic') ? 'Sample' : 'Live'
+      const quote = feed.value.source_time_ms
+      const modeLabel = mode === 'Live' && feed.value.feed_status !== 'connected' ? 'Live · last received' : mode
+      return h('header', { class: 'market-header' }, [
+        h('div', [h('p', { class: 'market-kicker' }, 'Market workstation'), h('h1', ticker)]),
+        h('div', { class: 'market-status' }, [
+          h('div', { class: 'market-status__row' }, [
+            h('strong', { class: 'mode-label', 'data-mode': mode.toLowerCase(), 'data-feed': feed.value.feed_status,
+              'aria-label': `Chart mode: ${modeLabel}` }, modeLabel),
+            h('p', `${ticker} · ${source.value}`),
+            h('button', { class: 'market-button--secondary', type: 'button', disabled: paperOrderBusy.value,
+              onClick: () => replay.value ? exitReplay() : enterReplay(),
+            }, replay.value ? 'Return to market chart' : 'Replay recorded session'),
+          ]),
+          mode === 'Sample' && h('p', { class: 'market-note' }, 'Fixed example'),
+          mode === 'Replay' && h('p', { class: 'market-note' }, 'Recorded observations advance one step at a time.'),
+          !replay.value && h('p', { class: 'market-note', role: 'status' }, 'Yahoo Finance feed: ' + feed.value.feed_status
+            + (quote == null ? ' · Awaiting source data'
+              : ' · Last source observation ' + quoteAge(quote, now.value) + ' · '
+              + utcLabel(new Date(quote).toISOString()))),
+        ]),
+      ])
+    }
+
+    function renderReplay() {
+      return replay.value && h('div', { class: 'market-replay' }, [
+        h('div', { class: 'market-replay__settings' }, [
+          h('div', { class: 'market-field' }, [
+            h('label', { for: 'replay-session' }, 'Recorded session'),
+            h('select', {
+              id: 'replay-session',
+              onChange: event => chooseSession(Number(event.target.value)),
+            }, sessions.value.map((session, index) => h('option', { value: index },
+              session.symbol + ' · ' + utcLabel(new Date(session.start).toISOString())))),
+          ]),
+          h('div', { class: 'market-field' }, [
+            h('label', { for: 'replay-start' }, 'Start (UTC)'),
+            h('input', {
+              id: 'replay-start', type: 'datetime-local', value: replayStart.value,
+              onInput: event => { replayStart.value = event.target.value },
+            }),
+          ]),
+          h('div', { class: 'market-field' }, [
+            h('label', { for: 'replay-end' }, 'End (UTC)'),
+            h('input', {
+              id: 'replay-end', type: 'datetime-local', value: replayEnd.value,
+              onInput: event => { replayEnd.value = event.target.value },
+            }),
+          ]),
+          h('button', { type: 'button', disabled: paperOrderBusy.value, onClick: () => replayFrame(1, null) }, 'Start replay'),
+        ]),
+        frame.value?.total > 0 && h('div', { class: 'market-replay__steps' }, [
           h('button', {
-            type: 'button', disabled: frame.value.step <= 1,
+            type: 'button', disabled: paperOrderBusy.value || frame.value.step <= 1,
             onClick: () => replayFrame(frame.value.step - 1),
           }, 'Previous observation'),
           h('button', {
-            type: 'button', disabled: frame.value.step >= frame.value.total,
+            type: 'button', disabled: paperOrderBusy.value || frame.value.step >= frame.value.total,
             onClick: () => replayFrame(frame.value.step + 1),
           }, 'Next observation'),
           h('p', { role: 'status' }, 'Observation ' + frame.value.step + ' of ' + frame.value.total
@@ -355,89 +398,146 @@ export default {
             + (frame.value.received_at_utc ? ' · Received '
               + utcLabel(new Date(frame.value.received_at_utc).toISOString()) : '')),
         ]),
-      ]),
-      h('label', { for: 'candle-timeframe' }, 'Timeframe'),
-      h('select', {
-        id: 'candle-timeframe',
-        value: timeframe.value,
-        onChange: event => {
-          if (!replay.value) {
-            loadTimeframe(event.target.value)
-            return
-          }
-          timeframe.value = event.target.value
-          if (frame.value) replayFrame(frame.value.step)
-        },
-      }, Object.entries({
-        '1m': '1 minute', '5m': '5 minutes', '15m': '15 minutes', '1h': '1 hour', '1d': '1 day',
-      }).map(([value, label]) => h('option', { value }, label))),
-      !replay.value && h('p', { role: 'status' }, 'Yahoo Finance feed: ' + feed.value.feed_status
-        + (feed.value.source_time_ms == null ? ' · Awaiting source data'
-          : ' · Last source observation ' + Math.max(0, Math.floor((now.value - feed.value.source_time_ms) / 1000)) + ' seconds ago')),
-      candles.value.at(-1)?.complete === false && h('p', 'Latest candle is still forming.'),
-      message.value && h('p', { role: 'status' }, message.value),
-      h('form', { class: 'candle-chart__sma', onSubmit: applyWindows, novalidate: true }, [
-        h('label', { for: 'short-sma' }, 'Short SMA window'),
-        h('input', {
-          id: 'short-sma', type: 'number', min: 1, step: 1, value: shortInput.value,
-          onInput: event => { shortInput.value = event.target.value },
-        }),
-        h('label', { for: 'long-sma' }, 'Long SMA window'),
-        h('input', {
-          id: 'long-sma', type: 'number', min: 1, step: 1, value: longInput.value,
-          onInput: event => { longInput.value = event.target.value },
-        }),
+      ])
+    }
+
+    function renderChart() {
+      const crossover = sma.value.get(selected.value?.time)?.crossover
+      return h('section', { class: 'market-panel market-panel--chart', 'aria-labelledby': 'candle-title' }, [
+        h('div', { class: 'market-toolbar' }, [
+          h('h2', { id: 'candle-title' }, 'Price and trading volume'),
+          h('div', { class: 'market-timeframe' }, [
+            h('label', { for: 'candle-timeframe' }, 'Timeframe'),
+            h('select', {
+              id: 'candle-timeframe',
+              value: timeframe.value,
+              disabled: replay.value && paperOrderBusy.value,
+              onChange: event => {
+                if (!replay.value) {
+                  loadTimeframe(event.target.value)
+                  return
+                }
+                timeframe.value = event.target.value
+                if (frame.value) replayFrame(frame.value.step)
+              },
+            }, Object.entries({
+              '1m': '1 minute', '5m': '5 minutes', '15m': '15 minutes', '1h': '1 hour', '1d': '1 day',
+            }).map(([value, label]) => h('option', { value }, label))),
+          ]),
+        ]),
+        h('div', { class: 'market-legend', 'aria-label': 'Chart legend' }, [
+          h('span', { class: 'market-legend__short' }, `Short SMA (${windows.short_window}) · ${displayAverage('short')}`),
+          h('span', { class: 'market-legend__long' }, `Long SMA (${windows.long_window}) · ${displayAverage('long')}`),
+          selected.value && h('span', crossover === 'up' ? '↑ Upward crossover' : crossover === 'down' ? '↓ Downward crossover' : 'No confirmed crossover'),
+        ]),
+        candles.value.at(-1)?.complete === false && h('p', { class: 'market-note' }, 'Latest candle is still forming.'),
+        message.value && h('p', { class: 'market-note', role: 'status' }, message.value),
+        h('div', { key: 'chart-plot', ref: container, class: 'candle-chart__plot' }),
+        renderReplay(),
+        h('ul', { class: 'market-crossovers', 'aria-label': 'Crossover markers' }, [...sma.value.values()]
+          .filter(value => value.crossover)
+          .map(value => h('li', { key: value.timestamp },
+            (value.crossover === 'up' ? 'Upward crossover' : 'Downward crossover') + ' · ' + utcLabel(value.timestamp)))),
+      ])
+    }
+
+    function renderWindows() {
+      return h('form', { class: 'market-sma', onSubmit: applyWindows, novalidate: true }, [
+        h('h3', 'Moving averages'),
+        h('div', { class: 'market-sma__fields' }, [
+          h('div', { class: 'market-field' }, [
+            h('label', { for: 'short-sma' }, 'Short SMA window'),
+            h('input', {
+              id: 'short-sma', type: 'number', min: 1, step: 1, value: shortInput.value,
+              onInput: event => { shortInput.value = event.target.value },
+            }),
+          ]),
+          h('div', { class: 'market-field' }, [
+            h('label', { for: 'long-sma' }, 'Long SMA window'),
+            h('input', {
+              id: 'long-sma', type: 'number', min: 1, step: 1, value: longInput.value,
+              onInput: event => { longInput.value = event.target.value },
+            }),
+          ]),
+        ]),
         h('button', { type: 'submit' }, 'Apply moving averages'),
+        smaMessage.value && h('p', { role: 'status' }, smaMessage.value),
+      ])
+    }
+
+    function renderInspector() {
+      const candle = selected.value
+      const isSample = source.value.startsWith('Synthetic')
+      return h('section', { class: 'market-panel market-panel--inspector', 'aria-labelledby': 'inspector-title' }, [
+        h('h2', { id: 'inspector-title' }, 'Candle inspector'),
+        candle && h('div', [
+          h('label', { for: 'candle-time' }, 'Inspect candle'),
+          h('select', {
+            id: 'candle-time',
+            value: candle.time,
+            onChange: event => {
+              selected.value = candles.value.find(point => point.time === Number(event.target.value))
+            },
+          }, candles.value.map(point => h('option', { value: point.time }, utcLabel(point.timestamp)))),
+          h('p', { class: 'candle-state', 'data-forming': candle.complete === false },
+            candle.complete ? 'Completed candle' : 'Forming candle'),
+          h('dl', { class: 'candle-chart__values market-candle-values' }, [
+            ['Open', price.format(candle.open)],
+            ['High', price.format(candle.high)],
+            ['Low', price.format(candle.low)],
+            ['Close', price.format(candle.close)],
+            ['Short SMA', displayAverage('short')],
+            ['Long SMA', displayAverage('long')],
+            ['Volume', candle.volume == null ? 'Unknown' : shares.format(candle.volume) + ' shares'],
+          ].map(([label, value]) => h('div', [h('dt', label), h('dd', value)]))),
+        ]),
+        !candle && h('p', { class: 'market-note' }, 'Candle details appear when data is available.'),
+        candle && !isSample && h('p', { class: 'market-note' },
+          'Stream volume is estimated from Yahoo’s running share counter. Gaps can leave volume unknown.'),
+        candle?.complete && timeframe.value === '1m' && !isSample && h(VolumeReference, { timestamp: candle.timestamp }),
+        renderWindows(),
+      ])
+    }
+
+    return () => h('section', { class: 'candle-chart', 'aria-labelledby': 'candle-title' }, [
+      renderHeader(),
+      h('div', { class: 'market-grid' }, [renderChart(), renderInspector()]),
+      h('div', { class: 'market-evidence' }, [
+        h('div', { class: 'market-panel market-panel--account' }, [
+          h('span', { class: 'simulation-label' }, 'Simulated'),
+          h(PaperAccount, { key: 'paper-account', replayActive: replay.value, frame: frame.value,
+            strategySelection: replay.value ? decisionSelection() : null,
+            onOrderBusy: busy => { paperOrderBusy.value = busy },
+          }),
+        ]),
+        h(BacktestPanel, { key: 'backtest' }),
       ]),
-      smaMessage.value && h('p', { role: 'status' }, smaMessage.value),
-      h('ul', { 'aria-label': 'Crossover markers' }, [...sma.value.values()]
-        .filter(value => value.crossover)
-        .map(value => h('li', { key: value.timestamp },
-          (value.crossover === 'up' ? 'Upward crossover' : 'Downward crossover') + ' · ' + utcLabel(value.timestamp)))),
-      h('div', { key: 'chart-plot', ref: container, class: 'candle-chart__plot' }),
-      selected.value && h('div', [
-        h('label', { for: 'candle-time' }, 'Inspect candle'),
-        h('select', {
-          id: 'candle-time',
-          value: selected.value.time,
-          onChange: event => {
-            selected.value = candles.value.find(candle => candle.time === Number(event.target.value))
-          },
-        }, candles.value.map(candle => h('option', { value: candle.time }, utcLabel(candle.timestamp)))),
-        h('dl', { class: 'candle-chart__values' }, [
-          ['Open', price.format(selected.value.open)],
-          ['High', price.format(selected.value.high)],
-          ['Low', price.format(selected.value.low)],
-          ['Close', price.format(selected.value.close)],
-          ['Short SMA', displayAverage('short')],
-          ['Long SMA', displayAverage('long')],
-          ['Volume', selected.value.volume == null ? 'Unknown' : shares.format(selected.value.volume) + ' shares'],
-        ].map(([label, value]) => h('div', [h('dt', label), h('dd', value)]))),
+      h('div', { class: 'market-support' }, [
+        h('div', { class: 'market-panel' }, [
+          h(SavedIndicators, { key: 'saved-indicators', candles: candles.value, selected: selected.value }),
+        ]),
+        h('div', { class: 'market-panel' }, [
+          h(PaperAutomation, {
+            key: 'paper-automation',
+            candles: candles.value,
+            context: {
+              symbol, timeframe: timeframe.value, ...windows,
+              source: source.value.startsWith('Synthetic') ? 'sample' : 'recorded',
+              ...(replay.value && frame.value ? {
+                replay: { start: frame.value.selection.start, end: frame.value.selection.end, step: frame.value.step },
+              } : {}),
+            },
+            visibleRange: () => chart?.timeScale().getVisibleRange(),
+          }),
+        ]),
+        h('div', { class: 'market-panel market-support__wide' }, [
+          h(ChartDecision, {
+            key: 'chart-decision',
+            selection: decisionSelection(),
+            visibleRange: () => chart?.timeScale().getVisibleRange(),
+          }),
+        ]),
       ]),
-      selected.value && !source.value.startsWith('Synthetic') && h('p',
-        'Stream volume is estimated from Yahoo’s running share counter. Gaps can leave volume unknown.'),
-      selected.value?.complete && timeframe.value === '1m' && !source.value.startsWith('Synthetic')
-        && h(VolumeReference, { timestamp: selected.value.timestamp }),
-      h(SavedIndicators, { key: 'saved-indicators', candles: candles.value, selected: selected.value }),
-      h(PaperAccount, { key: 'paper-account', replayActive: replay.value, frame: frame.value,
-        strategySelection: replay.value ? decisionSelection() : null }),
-      h(PaperAutomation, {
-        key: 'paper-automation',
-        candles: candles.value,
-        context: {
-          symbol, timeframe: timeframe.value, ...windows,
-          source: source.value.startsWith('Synthetic') ? 'sample' : 'recorded',
-          ...(replay.value && frame.value ? {
-            replay: { start: frame.value.selection.start, end: frame.value.selection.end, step: frame.value.step },
-          } : {}),
-        },
-        visibleRange: () => chart?.timeScale().getVisibleRange(),
-      }),
-      h(ChartDecision, {
-        key: 'chart-decision',
-        selection: decisionSelection(),
-        visibleRange: () => chart?.timeScale().getVisibleRange(),
-      }),
       h('p', { class: 'candle-chart__notice' }, [
         'TradingView Lightweight Charts™. Copyright © 2025 ',
         h('a', { href: 'https://www.tradingview.com/' }, 'TradingView, Inc.'),
@@ -445,4 +545,3 @@ export default {
     ])
   },
 }
-import VolumeReference from './volume-reference.mjs'

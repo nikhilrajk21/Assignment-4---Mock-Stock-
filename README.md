@@ -104,7 +104,7 @@ The chart's streamed Yahoo volume is an estimate calculated from consecutive cum
 
 The chat worker uses an isolated `.agent-venv` (or the interpreter provided by `IST402_AGENT_PYTHON`) and the backend's `OPENAI_API_KEY`. The isolated environment needs `openai-agents==0.24.0` and `openai==3.52.0`. It runs `backend.agent_worker` without order tools. Each chat has its own history and lasts until FastAPI restarts or the app expires it. Use **New chat** to start an empty conversation.
 
-Run `python -B -m scripts.verify_backtest` and `python -B -m scripts.verify_chart_chat` for known results and conversation bridge checks. The browser suite also exercises replay SMA orders and the historical backtest panel. The bridge check uses a stub worker. A live chat requires the SDK installation, provider access, and a separate live verification.
+Run `python -B -m scripts.verify_backtest` and `python -B -m scripts.verify_chart_chat` for known results and conversation bridge checks. The browser suite also exercises replay SMA orders and the historical backtest panel. The bridge check uses a stub worker. Once the isolated worker and provider access are configured, run `node frontend/scripts/smoke-live.mjs --chart-chat-live` from the project root. It checks rule lookup, assessments at two chart times, their comparison in one conversation, and an empty order history.
 
 From the project root, run:
 

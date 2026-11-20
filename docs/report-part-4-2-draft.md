@@ -13,6 +13,7 @@ I also added a historical backtest with its own account. The strategy evaluates 
 - A live November 19 browser run verified the Yahoo chart, SQLite persistence, feed disconnect, and replay of the same recorded quote. An initial check raced with arriving quotes. I revised it to match the visible close to a stored quote for the same minute, then verified the disconnected recording independently.
 - I compared 40 estimated minute volumes from the November 13 recording with Yahoo’s historical minute bars. Two matched exactly. The app labels counter-derived volume as an estimate and displays the later historical value with its own retrieval time.
 - The classroom chart Decision API returned WAIT with a 74% choice probability for a synthetic AAPL chart in a live OpenAI request. The probability describes the model’s choice among the supplied options. The chatbot bridge passed offline checks for conversation continuity, fresh chats, and worker failure. Live SDK chat verification is pending.
+- Four more live Decisions requests on synthetic candle charts returned the expected LONG, SHORT, WAIT for mixed directions, and WAIT for an explicitly stale chart. [Rule verification](verification.md#prompt-17--live-classroom-rule-examples)
 
 ## Evidence
 

@@ -4,7 +4,8 @@ const money = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD
 
 export default {
   props: { replayActive: Boolean, frame: Object, strategySelection: Object },
-  setup(props) {
+  emits: ['order-busy'],
+  setup(props, { emit }) {
     const account = shallowRef(null)
     const pnl = shallowRef([])
     const pnlError = ref('')
@@ -15,6 +16,8 @@ export default {
     const lifetime = new AbortController()
     let serial = 0
     let clock
+
+    watch(busy, value => emit('order-busy', value), { flush: 'sync' })
 
     async function load(path = '/api/paper', data) {
       const sequence = ++serial
@@ -159,7 +162,7 @@ export default {
           type: 'button', disabled: busy.value, onClick: () => send(retry.value),
         }, 'Retry order'),
       ]),
-      message.value && h('p', { role: 'status' }, message.value),
+      (busy.value || message.value) && h('p', { role: 'status' }, busy.value ? 'Submitting paper order…' : message.value),
       account.value?.orders.length > 0 && h('table', { 'aria-label': 'Paper order history' }, [
         h('thead', h('tr', ['Order', 'Symbol', 'Side', 'Shares', 'Status', 'Fill price', 'Submitted (UTC)']
           .map(text => h('th', { scope: 'col' }, text)))),
