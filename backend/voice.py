@@ -50,7 +50,7 @@ def decision_summary(path: Path, decision_id: str) -> dict:
         outcome = db.execute("""
             SELECT a.status AS automation_status, a.explanation AS automation_explanation,
                    o.id AS order_id, o.side, o.status AS order_status, o.rejection_reason,
-                   f.quantity AS filled_shares, f.price AS fill_price, f.executed_at,
+                   f.observation_id, f.source_time_ms AS fill_source_time_ms, f.quantity AS filled_shares, f.price AS fill_price, f.executed_at,
                    p.cash AS cash_after_fill, p.shares AS shares_after_fill,
                    p.realized AS realized_pnl, p.unrealized AS unrealized_pnl
             FROM paper_automation_attempts AS a
@@ -63,7 +63,7 @@ def decision_summary(path: Path, decision_id: str) -> dict:
     result = json.loads(record["result_json"])
     snapshot = json.loads(record["payload_json"])
     fields = (
-        "symbol", "timeframe", "timestamp", "cutoff", "market_data_label", "close",
+        "symbol", "timeframe", "timestamp", "cutoff", "market_data_label", "upstream_transport", "source_time_ms", "observation_watermark", "close",
         "short_sma", "long_sma", "crossover", "cash", "shares", "order_size", "sell_size",
     )
     return {

@@ -41,6 +41,7 @@ def verify(live: bool) -> None:
                 "symbol": "AAPL", "timeframe": "1m", "source": "sample" if live else "recorded",
                 "timestamp": "2026-11-09T14:32:00Z" if live else "2026-11-09T15:04:00Z",
                 "short_window": 2, "long_window": 3, "order_size": 1,
+                **({} if live else {"replay": {"start": "2026-11-09T15:00:00Z", "end": "2026-11-09T15:08:00Z", "step": 7}}),
             })
             assert response.status_code in (200, 201), response.text
             snapshot = response.json()
@@ -90,7 +91,7 @@ def verify(live: bool) -> None:
                     assert result["status"] == "review_rejected" and not result["eligible"], result
                 original = snapshot
                 costly = client.post("/api/decision-snapshots", json={
-                    "source": "recorded", "timestamp": "2026-11-09T15:04:00Z", "order_size": 100,
+                    "source": "recorded", "timestamp": "2026-11-09T15:04:00Z", "order_size": 100, "replay": original["replay"],
                 })
                 assert costly.status_code == 201, costly.text
                 snapshot = costly.json()

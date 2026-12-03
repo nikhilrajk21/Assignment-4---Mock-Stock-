@@ -20,9 +20,9 @@ from backend.candles import Minute, aggregate_minutes
 from backend.decision_provider import MODEL, ProviderError, action_question, ask_decisions
 from backend.indicators import SmaCandle, SmaRequest, Window, calculate_sma
 from backend.observations import Observation
-from backend.paper import Quantity, ReplaySelection
+from backend.paper import AUTOMATION_MAX_AGE, PaperStore, Quantity, ReplaySelection
 from backend.replay import execution_observations
-from backend.timeframes import INTERVALS, roll_up, trading_sessions
+from backend.timeframes import INTERVALS, live_trading_sessions, roll_up, trading_sessions
 
 Timeframe = Literal["1m", "5m", "15m", "1h", "1d"]
 ACTIONS = {"buy", "sell", "hold", "wait", "close"}
@@ -235,7 +235,7 @@ class DecisionStore:
         db.execute("PRAGMA foreign_keys = ON")
         return db
 
-    def freeze(self, payload: SnapshotRequest, sample_loader) -> dict:
+    def freeze(self, payload: SnapshotRequest, sample_loader, *, live_since: datetime | None = None) -> dict:
         start = payload.timestamp.astimezone(UTC)
         close_time = interval_close(start, payload.timeframe)
         now = datetime.now(UTC)
@@ -260,19 +260,28 @@ class DecisionStore:
                 missing.append("valid interval start")
             elif cutoff < close_time:
                 missing.append("completed candle")
+            elif live_since is not None and now - close_time > AUTOMATION_MAX_AGE:
+                missing.append("recently completed live candle")
             if payload.source == "sample":
                 minutes = sample_loader(cutoff)
                 observations = []
             else:
                 observations = available_observations(db, payload, cutoff, replay_id)
+                if live_since is not None:
+                    observations = [row for row in observations if row.received_at >= live_since
+                                    and row.source.get("transport") == "websocket"]
                 minutes = aggregate_minutes(observations, as_of=cutoff)
                 if payload.replay:
                     first = payload.replay.start.replace(second=0, microsecond=0)
                     minutes = [minute for minute in minutes if datetime.fromisoformat(minute.candle["timestamp"]) >= first]
-            cash, shares = account_at(db, payload, cutoff, replay_id)
+            if live_since is None:
+                cash, shares = account_at(db, payload, cutoff, replay_id)
+            else:
+                cash, shares = PaperStore._balance(db, payload.symbol)
 
+        sessions = trading_sessions(minutes) if live_since is None else live_trading_sessions(minutes, payload.timeframe)
         candles = [
-            row for row in roll_up(minutes, payload.timeframe, trading_sessions(minutes), as_of=cutoff)
+            row for row in roll_up(minutes, payload.timeframe, sessions, as_of=cutoff)
             if datetime.fromisoformat(row.candle["timestamp"]) <= start and row.complete
         ]
         target = candles[-1] if candles and datetime.fromisoformat(candles[-1].candle["timestamp"]) == start else None
@@ -298,6 +307,7 @@ class DecisionStore:
             "market_data_label": (
                 "Synthetic sample" if payload.source == "sample"
                 else "Synthetic replay fixture" if os.environ.get("IST402_TEST_MARKET_DATA") == "1"
+                else "Live Yahoo Finance WebSocket" if live_since is not None
                 else "Recorded Yahoo Finance"
             ),
             "candles": [row.candle for row in candles],
@@ -315,6 +325,8 @@ class DecisionStore:
             "eligible": payload.source == "recorded" and not missing,
             "missing_inputs": missing,
             "replay": payload.replay.model_dump(mode="json") if payload.replay else None,
+            "upstream_transport": "websocket" if live_since is not None else None,
+            "source_time_ms": max((row.source_time_ms for row in observations), default=None),
             "observation_watermark": max((row.id for row in observations), default=None),
         }
         with closing(self.connect()) as db, db:

@@ -40,7 +40,8 @@ class AutomationRequest(DecisionRequest):
 
 
 class PaperAutomation:
-    def __init__(self, paper: PaperStore, decisions: DecisionStore):
+    def __init__(self, paper: PaperStore, decisions: DecisionStore, fresh_websocket=lambda: False):
+        self.fresh_websocket = fresh_websocket
         self.paper = paper
         self.decisions = decisions
         with paper.transaction() as db:
@@ -138,6 +139,9 @@ class PaperAutomation:
                 ) VALUES (?, 1, ?, ?, ?, ?, ?, ?, 'analyzing', '', ?, ?)
             """, (attempt_id, payload.generation, *key, payload.snapshot_id, closed_at, snapshot["crossover"]))
 
+        live = snapshot["replay"] is None
+        if live and (snapshot.get("upstream_transport") != "websocket" or not self.fresh_websocket()):
+            return self._record_skip(attempt_id, "stale", "Fresh Yahoo WebSocket evidence is unavailable.")
         if payload.capture_error or payload.image_data is None:
             return self._record_skip(attempt_id, "capture_failed", payload.capture_error or "No chart PNG was supplied.")
         if not snapshot["eligible"] or not closed_at:
@@ -161,6 +165,8 @@ class PaperAutomation:
             if not self._active(db, payload.generation):
                 self._finish(db, attempt_id, "stopped", "Automation stopped before the model reply.",
                              decision_id=result["id"])
+            elif live and not self.fresh_websocket():
+                self._finish(db, attempt_id, "stale", "WebSocket evidence expired during analysis.", decision_id=result["id"])
             elif result.get("review", {}).get("verdict") != "accept" or not result["eligible"]:
                 self._finish(db, attempt_id, "ineligible", result["explanation"], decision_id=result["id"])
             else:

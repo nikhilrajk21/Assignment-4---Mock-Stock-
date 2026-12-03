@@ -2,6 +2,7 @@
 import base64
 import io
 import json
+import os
 from pathlib import Path
 import sys
 from time import sleep
@@ -69,6 +70,7 @@ if mode == "history":
         complete = {"complete": True, "observed": 1, "expected": 1}
         session = {"date":"2026-11-09", "market_open":"2026-11-09T14:30:00Z", "market_close":"2026-11-09T21:00:00Z", "regular":complete, "premarket":complete, "postmarket":complete}
         return {"symbol":symbol,"source":"Synthetic history fixture","interval":"5m","bars":bars,
+                "retrieved_at":cutoff.isoformat(),
                 "coverage":{"sessions":[session],"complete":True}, "reference_price":100,
                 "last_price":112,"change_percent":12,"large_move":True,"comparables":[],
                 "provenance":"Synthetic fixture", "limitations":[], "error":None}
@@ -107,13 +109,21 @@ if mode == "history":
 
 backend.decisions.ask_decisions = record_provider
 
-if mode == "chat":
+if mode == "chat" or (mode == "automation" and os.environ.get("IST402_LIVE_SAVED_CHAT") != "1"):
     def fixture_worker(payload):
         text = payload["message"]
         history = payload["history"]
         if text == "Simulate worker failure":
             raise chart_chat.ChatUnavailable("Controlled chat worker failure.")
-        if text == "What does WAIT mean?":
+        if payload.get("saved_decision"):
+            saved = payload["saved_decision"]
+            outcome = saved["paper_outcome"]
+            answer = f"Decision {saved['decision_id']}. {outcome['automation_explanation']}"
+            if outcome["order_status"] == "filled":
+                answer += (f" Filled {outcome['filled_shares']} at {outcome['fill_price']}. "
+                           f"Cash {outcome['cash_after_fill']}, shares {outcome['shares_after_fill']}.")
+            calls = [{"tool": "read_saved_decision", "result": saved}]
+        elif text == "What does WAIT mean?":
             answer = "WAIT applies when the evidence is mixed or insufficient."
             calls = [{"tool": "read_decision_rules", "result": rule_question()}]
         elif text == "Compare the two assessments":

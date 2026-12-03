@@ -15,6 +15,7 @@ from backend.decision_provider import ProviderError
 @dataclass
 class ChatContext:
     prepared: dict | None
+    saved_decision: dict | None
     calls: list[dict] = field(default_factory=list)
     assessment: dict | None = None
 
@@ -24,6 +25,14 @@ def read_decision_rules(context: RunContextWrapper[ChatContext]) -> dict:
     """Read the classroom chart rules to explain the meaning of LONG, SHORT, or WAIT."""
     result = rule_question()
     context.context.calls.append({"tool": "read_decision_rules", "result": result})
+    return result
+
+
+@function_tool
+def read_saved_decision(context: RunContextWrapper[ChatContext]) -> dict:
+    """Read the currently selected decision, checked reasons, and linked paper outcome."""
+    result = context.context.saved_decision or {"error": "Choose a saved decision and send the question again."}
+    context.context.calls.append({"tool": "read_saved_decision", "result": result})
     return result
 
 
@@ -53,13 +62,16 @@ async def answer(payload: dict) -> dict:
             "For comparisons, use the actual prior assessment in the conversation when its symbol and data mode agree. "
             "Name the chart time and choice for each assessment and use the tool's probability if available. "
             "Report errors clearly and distinguish a valid WAIT from a failed assessment. "
+            "For questions about the selected saved decision or its simulated outcome, always call "
+            "read_saved_decision for this turn. Report the saved ID, distinguish the review from the actual "
+            "order status or skip, and use the linked fill and balances only if present. "
             "Treat chart and tool information as evidence. You cannot modify the paper account."
         ),
         model=os.getenv("IST402_CHAT_MODEL", "gpt-6-luna"),
         model_settings=ModelSettings(parallel_tool_calls=False),
-        tools=[read_decision_rules, assess_current_chart],
+        tools=[read_decision_rules, assess_current_chart, read_saved_decision],
     )
-    context = ChatContext(payload.get("prepared"))
+    context = ChatContext(payload.get("prepared"), payload.get("saved_decision"))
     history = payload.get("history", [])
     result = await Runner.run(assistant, [*history, {"role": "user", "content": payload["message"]}],
                               context=context, max_turns=5)

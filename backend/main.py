@@ -26,7 +26,7 @@ from backend.live_feed import LiveFeed, SYMBOL
 from backend.paper import PaperOrder, PaperStore, Quantity, ReplayAdvance, RequestConflict
 from backend.replay import recorded_sessions, replay
 from backend.timeframes import INTERVALS, roll_up, trading_sessions
-from backend.voice import VoiceError, VoiceOffer, open_voice_session
+from backend.voice import VoiceError, VoiceOffer, decision_summary, open_voice_session
 
 async def mark_live_minutes(paper: PaperStore) -> None:
     while True:
@@ -45,11 +45,11 @@ async def lifespan(app: FastAPI):
     app.state.paper = paper
     app.state.decisions = DecisionStore(feed.store.path)
     app.state.chart_chats = ChartChats()
-    app.state.automation = PaperAutomation(paper, app.state.decisions)
-    feed.on_recorded = paper.process_live
+    app.state.automation = PaperAutomation(paper, app.state.decisions, feed.fresh_websocket)
+    if feed.transport == "websocket":
+        feed.on_recorded = paper.process_live
     tasks = []
     if os.environ.get("IST402_YAHOO_LIVE") == "1":
-        await asyncio.to_thread(paper.process_live)
         feed.status = "connecting"
         tasks.append(asyncio.create_task(feed.run()))
         tasks.append(asyncio.create_task(mark_live_minutes(paper)))
@@ -297,6 +297,11 @@ def paper_pnl(request: Request):
 
 @app.post("/api/decision-snapshots", status_code=201)
 def create_decision_snapshot(request: Request, payload: SnapshotRequest):
+    feed = request.app.state.live_feed
+    if payload.replay is None and (payload.source == "recorded" or feed.status != "disabled"):
+        if payload.source != "recorded" or not feed.fresh_websocket():
+            raise HTTPException(status_code=409, detail="Waiting for fresh Yahoo Finance WebSocket observations.")
+        return request.app.state.decisions.freeze(payload, sample_minutes, live_since=feed.started)
     return request.app.state.decisions.freeze(payload, sample_minutes)
 
 
@@ -351,7 +356,10 @@ def chart_chat(request: Request, submission: ChartChatRequest) -> dict:
         except ChartCaptureError as error:
             raise HTTPException(status_code=422, detail=str(error)) from error
     try:
-        return request.app.state.chart_chats.answer(submission, prepared)
+        saved = decision_summary(request.app.state.paper.path, submission.decision_id) if submission.decision_id else None
+        return request.app.state.chart_chats.answer(submission, prepared, saved)
+    except VoiceError as error:
+        raise HTTPException(status_code=error.status, detail=str(error)) from error
     except ChatUnavailable as error:
         raise HTTPException(status_code=503, detail=str(error)) from error
     except KeyError as error:

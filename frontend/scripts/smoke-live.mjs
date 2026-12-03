@@ -20,7 +20,8 @@ const port = reservation.address().port
 await new Promise(resolve => reservation.close(resolve))
 const api = 'http://127.0.0.1:' + port
 const python = process.env.IST402_PYTHON ?? 'python'
-const live = process.argv.includes('--live')
+const liveWorkflow = process.argv.includes('--live-workflow')
+const live = liveWorkflow || process.argv.includes('--live')
 const pnl = process.argv.includes('--pnl')
 if (pnl) {
   execFileSync(python, ['-B', '-m', 'scripts.pnl_fixture', join(directory, 'observations.sqlite3')], { cwd: root })
@@ -140,7 +141,7 @@ try {
   vite = await createVite({
     configFile: false,
     root: join(root, 'frontend'),
-    server: { port: 0, proxy: { '/api': { target: api, ws: true } } },
+    server: { port: 0, watch: null, proxy: { '/api': { target: api, ws: true } } },
   })
   await vite.listen()
   browser = await chromium.launch({
@@ -321,7 +322,7 @@ try {
     await press('Start replay')
     await page.getByText(/Observation 1 of 13/).waitFor()
     async function step(number) {
-      await press('Next observation')
+      await page.getByRole('button', { name: 'Next observation', exact: true }).click()
       await page.getByText(new RegExp('Observation ' + number + ' of 13')).waitFor()
     }
     for (const number of [2, 3, 4]) await step(number)
@@ -341,8 +342,17 @@ try {
     await account('$1,000.00', '0')
     const firstRequest = page.waitForRequest(request => request.method() === 'POST'
       && request.url().endsWith('/api/paper/automation/analyze'))
+    let releaseAnalysis
+    const gate = new Promise(resolve => { releaseAnalysis = resolve })
+    await page.route('**/api/paper/automation/analyze', async route => {
+      await gate
+      await route.continue()
+    }, { times: 1 })
     await step(5)
     const approved = (await firstRequest).postDataJSON()
+    const held = await page.getByRole('button', { name: 'Next observation', exact: true }).isDisabled()
+    releaseAnalysis()
+    assert.ok(held, 'Replay must wait for the automatic decision before exposing the next fill price')
     await pending()
     await step(6)
     await account('$600.00', '4')
@@ -378,6 +388,50 @@ with sqlite3.connect(sys.argv[1]) as db:
     print(json.dumps([fills,pnl]))
 `, join(directory, 'observations.sqlite3')], { encoding: 'utf8' }))
     assert.deepEqual(result, [[[100, 4], [110, 1], [105, 3]], [25, 0]])
+    const ledger = () => execFileSync(python, ['-B', '-c', `
+import json,sqlite3,sys
+from pathlib import Path
+with sqlite3.connect(Path(sys.argv[1]).as_uri() + "?mode=ro", uri=True) as db:
+    tables = db.execute("SELECT name FROM sqlite_master WHERE type='table' AND name GLOB 'paper_*' ORDER BY name")
+    print(json.dumps({name: db.execute(f'SELECT * FROM "{name}" ORDER BY rowid').fetchall() for name, in tables}))
+`, join(directory, 'observations.sqlite3')], { encoding: 'utf8' })
+    const beforeChat = ledger()
+    const panel = page.getByRole('region', { name: 'Chart chat' })
+    await panel.getByLabel('Include selected one-minute chart').uncheck({ force: true })
+    await press('Refresh decisions')
+    const fill = stopped.attempts.find(row => row.fill_price === 100)
+    const skip = stopped.attempts.find(row => row.review === 'unsupported_signal')
+    for (const attempt of [fill, skip]) {
+      await page.getByLabel('Saved decision', { exact: true }).selectOption(attempt.decision_id)
+      await panel.getByText('Attached saved decision ' + attempt.decision_id).waitFor()
+      await panel.getByRole('textbox', { name: 'Message' }).fill(
+        'Use the selected saved decision. Give its ID and explain the checked outcome. If filled, give shares, fill price and cash after the fill. If skipped, explain why.')
+      const [response] = await Promise.all([
+        page.waitForResponse(res => new URL(res.url()).pathname === '/api/chart-chat', { timeout: 80000 }),
+        panel.getByRole('button', { name: 'Send', exact: true }).click(),
+      ])
+      assert.equal(response.status(), 200, await response.text())
+      const { message, calls } = await response.json()
+      assert.ok(message.includes(attempt.decision_id))
+      const saved = calls.find(call => call.tool === 'read_saved_decision')?.result
+      assert.equal(saved?.decision_id, attempt.decision_id)
+      assert.equal(saved.paper_outcome.automation_explanation, attempt.explanation)
+      if (attempt === fill) {
+        assert.match(message, /\b4\b/)
+        assert.match(message, /\b100\b/)
+        assert.match(message, /\b600\b/)
+        assert.equal(Number(saved.paper_outcome.fill_price), 100)
+        assert.equal(Number(saved.paper_outcome.cash_after_fill), 600)
+        assert.equal(saved.paper_outcome.shares_after_fill, 4)
+      } else {
+        assert.match(message, /unsupported|veto|reject/i)
+        assert.equal(saved.paper_outcome.order_id, null)
+      }
+      await panel.getByText('Saved decision used', { exact: true }).last().click()
+      await panel.getByText(message, { exact: true }).last().waitFor()
+    }
+    assert.equal(ledger(), beforeChat, 'Chat must preserve every paper ledger row')
+    console.log('PASS: selected saved fill and veto matched the chat replies and SQLite ledger stayed unchanged')
     const pnl = page.getByRole('table', { name: 'Profit and loss history' }).locator('tbody tr').last()
     await pnl.getByText('$1,025.00', { exact: true }).waitFor()
     assert.deepEqual((await pnl.locator('td').allTextContents()).slice(7), ['$25.00', '$0.00', '$25.00'])
@@ -600,7 +654,7 @@ print(json.dumps(rows))
     assert.deepEqual(errors, [])
     console.log('PASS: Edge fixture Range 2 = 5, Range 3 = 6, persistence after refresh, and zero rejected')
   } else if (replay) {
-    await page.getByText(/Yahoo Finance feed: disabled/).waitFor()
+    await page.getByText(/Yahoo Finance websocket feed: disabled/).waitFor()
     await page.getByRole('button', { name: 'Replay recorded session' }).click()
     await page.getByLabel('Recorded session').locator('option').first().waitFor({ state: 'attached' })
     const count = () => Number(execFileSync(python, ['-B', '-c',
@@ -801,12 +855,15 @@ print(json.dumps({"cash": cash, "shares": shares, "fills": fills}))
     }
   } else if (live) {
     try {
-      await page.getByText('AAPL · Yahoo Finance', { exact: true }).waitFor({ timeout: 45000 })
+      await page.getByLabel('Inspect candle').locator('option').last().waitFor({ state: 'attached', timeout: 70000 })
     } catch (error) {
-      const count = execFileSync(python, ['-B', '-c',
-        'import sqlite3,sys; db=sqlite3.connect(sys.argv[1]); print(db.execute("select count(*) from observations").fetchone()[0]); db.close()',
+      const observations = execFileSync(python, ['-B', '-c',
+        'import json,sqlite3,sys; db=sqlite3.connect(sys.argv[1]); print(json.dumps({"count":db.execute("select count(*) from observations").fetchone()[0],"latest":db.execute("select source_time_ms,received_at_utc,json_extract(source_json,\'$.price\'),json_extract(source_json,\'$.transport\') from observations order by id desc limit 1").fetchone()})); db.close()',
         join(directory, 'observations.sqlite3')], { encoding: 'utf8' }).trim()
-      console.error('Recorded Yahoo observations:', count)
+      console.error('No regular-session candle. Yahoo observations:', observations)
+      if (process.env.IST402_FEED_SCREENSHOT) {
+        await page.locator('.market-header').screenshot({ path: process.env.IST402_FEED_SCREENSHOT })
+      }
       throw error
     }
     const readObservations = () => JSON.parse(execFileSync(python, ['-B', '-c',
@@ -816,18 +873,101 @@ print(json.dumps({"cash": cash, "shares": shares, "fills": fills}))
     const minute = value => Math.floor(value / 60_000) * 60_000
     const currentCandle = page.getByLabel('Inspect candle')
     await currentCandle.locator('option').last().waitFor({ state: 'attached' })
+    if (!liveWorkflow) {
+      const firstTime = Math.max(...readObservations().map(([, stamp]) => stamp))
+      await page.getByLabel('Inspect candle').locator('option').filter({
+        hasText: displayUtc(minute(firstTime) + 60_000),
+      }).waitFor({ state: 'attached', timeout: 120000 })
+      const latest = readObservations().at(-1)
+      assert.ok(latest[1] > firstTime)
+      assert.equal(JSON.parse(latest[3]).transport, 'websocket')
+      console.log('PASS advancing Yahoo source timestamps:', displayUtc(firstTime), displayUtc(latest[1]),
+        'latest receipt', latest[2], 'latest price', JSON.parse(latest[3]).price)
+    }
     const expectedTime = (await currentCandle.locator('option').last().textContent()).trim()
     await currentCandle.selectOption({ label: expectedTime })
     const displayedClose = Number((await page.getByText('Close', { exact: true }).locator('..').locator('dd').innerText()).replaceAll(',', ''))
-    assert.ok(readObservations().some(([, sourceTime, , raw]) =>
+    assert.ok(readObservations().some(([, sourceTime, received, raw]) =>
+      JSON.parse(raw).transport === 'websocket' && Date.parse(received) - sourceTime >= 0
+      && Date.parse(received) - sourceTime <= 120000 &&
       displayUtc(minute(sourceTime)) === expectedTime && Number(JSON.parse(raw).price.toFixed(4)) === displayedClose),
     `Live chart close ${displayedClose} at ${expectedTime} must match a stored observation`)
     console.log('PASS live quote:', expectedTime, 'close', displayedClose)
+    if (liveWorkflow) {
+      await page.getByRole('button', { name: 'Start paper automation' }).click()
+      try {
+        const deadline = Date.now() + 20 * 60_000
+        const seen = new Set()
+        let filled = false
+        let skipped = false
+        let chatVerified = false
+        while (Date.now() < deadline && !(filled && skipped)) {
+          const response = await page.request.get(api + '/api/paper/automation')
+          assert.ok(response.ok())
+          for (const attempt of (await response.json()).attempts) {
+            if (!attempt.decision_id || seen.has(attempt.id) || ['queued', 'analyzing'].includes(attempt.status)) continue
+            seen.add(attempt.id)
+            const record = await (await page.request.get(api + '/api/decisions/' + attempt.decision_id)).json()
+            const snapshot = record.snapshot
+            assert.equal(snapshot.upstream_transport, 'websocket')
+            assert.equal(snapshot.replay, null)
+            assert.equal(record.chart_end, snapshot.timestamp)
+            assert.ok(record.image_data.startsWith('data:image/png;base64,'))
+            const source = readObservations().find(([, stamp, , raw]) =>
+              stamp === snapshot.source_time_ms && JSON.parse(raw).transport === 'websocket')
+            assert.ok(source)
+            const outcome = JSON.parse(execFileSync(python, ['-B', '-c',
+              'import json,sys; from pathlib import Path; from backend.voice import decision_summary; print(json.dumps(decision_summary(Path(sys.argv[1]),sys.argv[2])["paper_outcome"]))',
+              join(directory, 'observations.sqlite3'), record.id], { cwd: root, encoding: 'utf8' }))
+            console.log(JSON.stringify({ decision: record.id, candle: snapshot.timestamp, cutoff: snapshot.cutoff,
+              sourceTime: snapshot.source_time_ms, transport: snapshot.upstream_transport, close: snapshot.close,
+              sma: [snapshot.short_sma, snapshot.long_sma], crossover: snapshot.crossover,
+              cash: snapshot.cash, shares: snapshot.shares, proposal: record.proposal, review: record.review?.verdict,
+              status: record.status, visualCrossover: record.visual_crossover, evidence: record.evidence,
+              explanation: record.explanation, outcome }))
+            if (record.status === 'provider_unconfigured' ||
+              (record.status === 'provider_error' && /HTTP (401|403)\b/.test(record.explanation))) {
+              throw new Error('Live acceptance pending. ' + record.explanation)
+            }
+            if (process.env.IST402_LIVE_SAVED_CHAT === '1' && record.review?.verdict && !chatVerified) {
+              const chat = await page.request.post(api + '/api/chart-chat', { data: {
+                decision_id: record.id,
+                message: 'Give the exact decision ID, analyst proposal, reviewer verdict and actual simulated outcome. Include the skip reason or fill quantity and price.',
+              } })
+              const body = await chat.json()
+              if (chat.ok()) {
+                assert.equal(body.calls[0].result.decision_id, record.id)
+                assert.deepEqual(body.calls[0].result.paper_outcome, outcome)
+                assert.ok(body.message.includes(record.id), body.message)
+                console.log('PASS live grounded chat:', body.message)
+                chatVerified = true
+              } else {
+                console.log('Live grounded chat unavailable:', chat.status(), body.detail)
+              }
+            }
+            if (outcome.order_status === 'filled') {
+              const fillSource = readObservations().find(([id]) => id === outcome.observation_id)
+              assert.ok(fillSource && JSON.parse(fillSource[3]).transport === 'websocket')
+              assert.equal(Number(outcome.fill_price), Number(JSON.parse(fillSource[3]).price))
+              assert.equal(record.review?.verdict, 'accept')
+              assert.equal(record.eligible, true)
+              filled = true
+            } else if (record.review?.verdict && ['no_order', 'ineligible'].includes(attempt.status)) {
+              skipped = true
+            }
+          }
+          if (!(filled && skipped)) await delay(2000)
+        }
+        assert.ok(filled && skipped, 'Live acceptance pending until the model and market produce a checked skip and fill')
+      } finally {
+        await page.getByRole('button', { name: 'Stop paper automation' }).click()
+      }
+    }
     if (process.platform === 'win32') {
       execFileSync('powershell.exe', ['-NoProfile', '-Command',
         'Get-CimInstance Win32_Process -Filter "ParentProcessId=' + backend.pid +
         '" | Where-Object CommandLine -Match "backend\.live_feed" | ForEach-Object { Stop-Process -Id $_.ProcessId }'])
-      await page.getByText(/Yahoo Finance feed: disconnected/).waitFor()
+      await page.getByText(/Yahoo Finance websocket feed: disconnected/).waitFor()
       console.log('PASS live Yahoo disconnect while dashboard stayed connected')
       const before = readObservations()
       const [, sourceTime, receiptTime, sourceJson] = before[0]
@@ -846,13 +986,7 @@ print(json.dumps({"cash": cash, "shares": shares, "fills": fills}))
       console.log('PASS real Yahoo replay: row', before[0][0], firstQuote.id, sourceTime, receiptTime, 'close', replayClose)
     }
   } else {
-    await page.getByText('AAPL · Synthetic one-minute sample', { exact: true }).waitFor()
-    await page.getByLabel('Inspect candle').selectOption({ label: '2026-11-09 14:31:00 UTC' })
-    await page.getByText('850 shares', { exact: true }).waitFor()
-    await page.getByLabel('Timeframe').selectOption('5m')
-    await page.getByText('3,550 shares', { exact: true }).waitFor()
-    await page.getByLabel('Timeframe').selectOption('1m')
-
+    await page.getByText('Waiting for Yahoo observations.').waitFor()
     const mark = name => writeFile(join(directory, name), '')
     await mark('begin')
     await page.getByText('AAPL · Yahoo Finance', { exact: true }).waitFor()
@@ -862,7 +996,12 @@ print(json.dumps({"cash": cash, "shares": shares, "fills": fills}))
     assert.equal(await page.getByLabel('Inspect candle').locator('option').count(), 2)
     await mark('append')
     await page.getByLabel('Inspect candle').locator('option').filter({ hasText: '15:01:00 UTC' }).waitFor({ state: 'attached' })
-    await page.getByLabel('Inspect candle').selectOption({ label: '2026-11-09 15:01:00 UTC' })
+    const inspector = page.getByLabel('Inspect candle')
+    assert.equal(await inspector.locator('option:checked').innerText(), '2026-11-09 15:01:00 UTC',
+      'Live inspection should follow the latest completed candle')
+    await inspector.selectOption({ label: '2026-11-09 15:00:00 UTC' })
+    await page.getByText('11 shares', { exact: true }).waitFor()
+    await page.getByRole('button', { name: 'Follow latest completed candle' }).click()
     await page.getByText('4 shares', { exact: true }).waitFor()
     assert.equal(await page.getByLabel('Inspect candle').locator('option').count(), 3)
     assert.ok(await page.locator('.candle-chart__plot canvas').count() > 0)
@@ -873,11 +1012,12 @@ print(json.dumps({"cash": cash, "shares": shares, "fills": fills}))
     const saved = readRows()
     assert.equal(saved.length, 4)
     const [, sourceTime, receiptTime, payload] = saved.at(-1)
-    assert.equal(JSON.parse(payload).transport, 'http')
+    const transport = process.env.IST402_YAHOO_TRANSPORT || 'websocket'
+    assert.equal(JSON.parse(payload).transport, transport)
     await mark('stale')
-    await page.getByText(/Yahoo Finance feed: stale/).waitFor()
+    await page.getByText(new RegExp('Yahoo Finance ' + transport + ' feed: stale')).waitFor()
     await mark('disconnect')
-    await page.getByText(/Yahoo Finance feed: disconnected/).waitFor()
+    await page.getByText(new RegExp('Yahoo Finance ' + transport + ' feed: disconnected')).waitFor()
     const displayed = value => new Date(value).toISOString().slice(0, 19).replace('T', ' ') + ' UTC'
     const close = page.getByText('Close', { exact: true }).locator('..').locator('dd')
     assert.equal(Number(await close.innerText()), 104)

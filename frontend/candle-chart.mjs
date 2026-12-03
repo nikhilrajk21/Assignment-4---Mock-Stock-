@@ -1,4 +1,4 @@
-import { h, onMounted, onUnmounted, ref, shallowRef } from 'vue'
+import { computed, h, onMounted, onUnmounted, ref, shallowRef } from 'vue'
 import { CandlestickSeries, createChart, createSeriesMarkers, HistogramSeries, LineSeries } from 'lightweight-charts'
 import ChartDecision from './chart-decision.mjs'
 import PaperAutomation from './paper-automation.mjs'
@@ -31,14 +31,17 @@ export default {
     const container = ref(null)
     const candles = shallowRef([])
     const selected = ref(null)
+    const inspectedTime = ref(null)
     const message = ref('Loading candles…')
     const timeframe = ref('1m')
     const source = ref('Synthetic one-minute sample')
-    const feed = shallowRef({ feed_status: 'connecting', source_time_ms: null })
+    const feed = shallowRef({ feed_status: 'connecting', source_time_ms: null, upstream_transport: 'websocket' })
     const now = ref(Date.now())
     const symbol = 'AAPL'
     const replay = ref(false)
     const paperOrderBusy = ref(false)
+    const replayAnalysisBusy = ref(false)
+    const replayBusy = computed(() => paperOrderBusy.value || replayAnalysisBusy.value)
     const sessions = shallowRef([])
     const replaySymbol = ref('AAPL')
     const replayStart = ref('')
@@ -124,6 +127,10 @@ export default {
       return value == null ? 'Unavailable' : price.format(value)
     }
 
+    function latestCompleted(points) {
+      return points.findLast(point => point.complete) ?? points.at(-1) ?? null
+    }
+
     function showSeries(rows, coverage, nextSource) {
       const prior = candles.value
       const reset = prior.length === 0 || source.value !== nextSource
@@ -159,7 +166,13 @@ export default {
       }
       source.value = nextSource
       candles.value = points
-      selected.value = points.find(point => point.time === selected.value?.time) ?? points.at(-1) ?? null
+      if (!replay.value && nextSource === 'Yahoo Finance') {
+        const pinned = points.find(point => point.time === inspectedTime.value)
+        if (!pinned) inspectedTime.value = null
+        selected.value = pinned ?? latestCompleted(points)
+      } else {
+        selected.value = points.find(point => point.time === selected.value?.time) ?? points.at(-1) ?? null
+      }
       message.value = points.length ? '' : 'No candles available.'
       if (reset && points.length) chart.timeScale().fitContent()
       refreshAverages(points)
@@ -167,6 +180,7 @@ export default {
 
     async function loadTimeframe(value) {
       timeframe.value = value
+      inspectedTime.value = null
       request?.abort()
       socket?.close()
       const controller = new AbortController()
@@ -175,19 +189,33 @@ export default {
       const protocol = location.protocol === 'https:' ? 'wss:' : 'ws:'
       const stream = new WebSocket(protocol + '//' + location.host + '/api/live?' + query)
       socket = stream
-      feed.value = { feed_status: 'connecting', source_time_ms: null }
-      showSeries([], [], value === '1m' ? 'Synthetic one-minute sample' : 'Synthetic sample')
+      feed.value = { feed_status: 'connecting', source_time_ms: null, upstream_transport: 'websocket' }
+      showSeries([], [], 'Yahoo Finance')
       message.value = 'Loading candles…'
-      let liveReceived = false
+      let sampleRequested = false
 
-      stream.addEventListener('message', event => {
+      stream.addEventListener('message', async event => {
         if (request !== controller) return
         const snapshot = JSON.parse(event.data)
         if (snapshot.timeframe !== value || snapshot.symbol !== symbol) return
         feed.value = snapshot
-        if (snapshot.candles.length || liveReceived) {
-          liveReceived = true
+        if (!snapshot.sample_mode || snapshot.candles.length) {
           showSeries(snapshot.candles, snapshot.coverage, snapshot.source)
+          if (!snapshot.candles.length) message.value = snapshot.source_time_ms == null
+            ? 'Waiting for Yahoo observations.' : 'Waiting for regular-session candles.'
+        } else if (!sampleRequested) {
+          sampleRequested = true
+          query.set('include_metadata', 'true')
+          try {
+            const response = await fetch('/api/history?' + query, { signal: controller.signal })
+            if (!response.ok) throw new Error('History request failed')
+            const history = await response.json()
+            if (!controller.signal.aborted && feed.value.sample_mode && !feed.value.candles.length) {
+              showSeries(history.candles, history.coverage, value === '1m' ? 'Synthetic one-minute sample' : 'Synthetic sample')
+            }
+          } catch {
+            if (!controller.signal.aborted) message.value = 'Could not load the sample.'
+          }
         }
       })
       const disconnected = () => {
@@ -198,17 +226,6 @@ export default {
       stream.addEventListener('close', disconnected)
       stream.addEventListener('error', disconnected)
 
-      try {
-        query.set('include_metadata', 'true')
-        const response = await fetch('/api/history?' + query, { signal: controller.signal })
-        if (!response.ok) throw new Error('History request failed')
-        const history = await response.json()
-        if (!controller.signal.aborted && !liveReceived) {
-          showSeries(history.candles, history.coverage, source.value)
-        }
-      } catch {
-        if (!controller.signal.aborted && !liveReceived) message.value = 'Could not load the candle chart.'
-      }
     }
 
     async function enterReplay() {
@@ -239,7 +256,7 @@ export default {
     }
 
     async function replayFrame(step, selection = frame.value?.selection) {
-      if (paperOrderBusy.value) return
+      if (replayBusy.value) return
       const range = selection ?? {
         symbol: replaySymbol.value,
         start: replayStart.value ? replayStart.value + ':00Z' : '',
@@ -304,7 +321,7 @@ export default {
       chart.panes()[0].setStretchFactor(3)
       chart.panes()[1].setStretchFactor(1)
       chart.subscribeCrosshairMove(({ time }) => {
-        if (replay.value) return
+        if (replay.value || source.value === 'Yahoo Finance') return
         const point = candles.value.find(candle => candle.time === time)
         if (point) selected.value = point
       })
@@ -334,7 +351,10 @@ export default {
       const ticker = replay.value ? frame.value?.selection.symbol ?? replaySymbol.value : symbol
       const mode = replay.value ? 'Replay' : source.value.startsWith('Synthetic') ? 'Sample' : 'Live'
       const quote = feed.value.source_time_ms
-      const modeLabel = mode === 'Live' && feed.value.feed_status !== 'connected' ? 'Live · last received' : mode
+      let modeLabel = mode
+      if (mode === 'Live' && feed.value.upstream_transport === 'http') modeLabel = 'HTTPS diagnostic'
+      else if (mode === 'Live' && quote == null) modeLabel = 'Waiting for live data'
+      else if (mode === 'Live' && feed.value.feed_status !== 'connected') modeLabel = 'Live · last received'
       return h('header', { class: 'market-header' }, [
         h('div', [h('p', { class: 'market-kicker' }, 'Market workstation'), h('h1', ticker)]),
         h('div', { class: 'market-status' }, [
@@ -342,13 +362,13 @@ export default {
             h('strong', { class: 'mode-label', 'data-mode': mode.toLowerCase(), 'data-feed': feed.value.feed_status,
               'aria-label': `Chart mode: ${modeLabel}` }, modeLabel),
             h('p', `${ticker} · ${source.value}`),
-            h('button', { class: 'market-button--secondary', type: 'button', disabled: paperOrderBusy.value,
+            h('button', { class: 'market-button--secondary', type: 'button', disabled: replayBusy.value,
               onClick: () => replay.value ? exitReplay() : enterReplay(),
             }, replay.value ? 'Return to market chart' : 'Replay recorded session'),
           ]),
           mode === 'Sample' && h('p', { class: 'market-note' }, 'Fixed example'),
           mode === 'Replay' && h('p', { class: 'market-note' }, 'Recorded observations advance one step at a time.'),
-          !replay.value && h('p', { class: 'market-note', role: 'status' }, 'Yahoo Finance feed: ' + feed.value.feed_status
+          !replay.value && h('p', { class: 'market-note', role: 'status' }, 'Yahoo Finance ' + feed.value.upstream_transport + ' feed: ' + feed.value.feed_status
             + (quote == null ? ' · Awaiting source data'
               : ' · Last source observation ' + quoteAge(quote, now.value) + ' · '
               + utcLabel(new Date(quote).toISOString()))),
@@ -381,15 +401,15 @@ export default {
               onInput: event => { replayEnd.value = event.target.value },
             }),
           ]),
-          h('button', { type: 'button', disabled: paperOrderBusy.value, onClick: () => replayFrame(1, null) }, 'Start replay'),
+          h('button', { type: 'button', disabled: replayBusy.value, onClick: () => replayFrame(1, null) }, 'Start replay'),
         ]),
         frame.value?.total > 0 && h('div', { class: 'market-replay__steps' }, [
           h('button', {
-            type: 'button', disabled: paperOrderBusy.value || frame.value.step <= 1,
+            type: 'button', disabled: replayBusy.value || frame.value.step <= 1,
             onClick: () => replayFrame(frame.value.step - 1),
           }, 'Previous observation'),
           h('button', {
-            type: 'button', disabled: paperOrderBusy.value || frame.value.step >= frame.value.total,
+            type: 'button', disabled: replayBusy.value || frame.value.step >= frame.value.total,
             onClick: () => replayFrame(frame.value.step + 1),
           }, 'Next observation'),
           h('p', { role: 'status' }, 'Observation ' + frame.value.step + ' of ' + frame.value.total
@@ -411,7 +431,7 @@ export default {
             h('select', {
               id: 'candle-timeframe',
               value: timeframe.value,
-              disabled: replay.value && paperOrderBusy.value,
+              disabled: replay.value && replayBusy.value,
               onChange: event => {
                 if (!replay.value) {
                   loadTimeframe(event.target.value)
@@ -468,6 +488,7 @@ export default {
     function renderInspector() {
       const candle = selected.value
       const isSample = source.value.startsWith('Synthetic')
+      const isLive = !replay.value && source.value === 'Yahoo Finance'
       return h('section', { class: 'market-panel market-panel--inspector', 'aria-labelledby': 'inspector-title' }, [
         h('h2', { id: 'inspector-title' }, 'Candle inspector'),
         candle && h('div', [
@@ -477,8 +498,13 @@ export default {
             value: candle.time,
             onChange: event => {
               selected.value = candles.value.find(point => point.time === Number(event.target.value))
+              if (isLive) inspectedTime.value = selected.value?.time ?? null
             },
           }, candles.value.map(point => h('option', { value: point.time }, utcLabel(point.timestamp)))),
+          isLive && inspectedTime.value !== null && h('button', { type: 'button', onClick: () => {
+            inspectedTime.value = null
+            selected.value = latestCompleted(candles.value)
+          } }, 'Follow latest completed candle'),
           h('p', { class: 'candle-state', 'data-forming': candle.complete === false },
             candle.complete ? 'Completed candle' : 'Forming candle'),
           h('dl', { class: 'candle-chart__values market-candle-values' }, [
@@ -519,6 +545,7 @@ export default {
         h('div', { class: 'market-panel' }, [
           h(PaperAutomation, {
             key: 'paper-automation',
+            onReplayAnalysis: busy => { replayAnalysisBusy.value = busy },
             candles: candles.value,
             context: {
               symbol, timeframe: timeframe.value, ...windows,

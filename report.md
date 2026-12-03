@@ -1,35 +1,19 @@
-# Assignment 4, Part 2 — Indicators, Simulated Trading, and Backtesting
+# Part 4.3 - Live decisions and simulated outcomes
 
-## What I completed
+**Review draft.** On December 3, regular-session AAPL WebSocket timestamps advanced and Edge rendered the matching candle. Stopping the upstream worker produced a visible disconnect, and replay reproduced the saved observation. With updated provider credentials, the live workflow froze the completed 16:04 UTC candle at $345.45 with short SMA 345.30 and long SMA 345.25833. The model saw no crossover and proposed waiting. The reviewer accepted it. The linked outcome recorded no order with $1,000 cash and zero shares.
 
-The workstation displays two configurable simple moving averages and marks upward and downward crossovers. The **Apply SMA crossover** action is available only during replay of a recorded session. When I request it for a completed candle, the app automatically applies the strategy to the long-only paper account. A confirmed upward crossover can queue a buy while the account is flat, and a confirmed downward crossover can queue a close when it holds shares. The dashboard shows order status, fill price, cash, shares, and realized and unrealized P&L.
+The workstation freezes the chart image, completed-candle indicators and paper-account context. It checks the analyst proposal against the crossover, obtains an independent review and links a simulated fill or skip to the decision ID. Chat and voice read that result. The exported chart preserves the symbol, interval and cutoff alongside the saved PNG.
 
-The backtest uses its own starting balance, reads completed one-minute bars, and shows crossovers, orders, fills, and equity after each bar. The dashboard can run the synthetic example or load a historical CSV.
+I asked live chat to explain the saved 16:04 UTC decision. It returned the saved ID, the `wait` proposal, the `accept` verdict, and the result of no order with $1,000 cash and zero shares. The paper account state matched before and after chat. The physical microphone and speaker test remains pending.
 
-## Design choices
+I also observed an approved buy at the 16:09 UTC candle. The short SMA crossed above the long SMA at 345.33 versus 345.28667. The chart response agreed with that signal and the reviewer accepted the proposal. The simulator bought one share at $345.54 on the next eligible WebSocket quote. At the fill, the ledger showed $654.46 cash, one share, and zero realized and unrealized P&L.
 
-SMA windows use completed closing prices. A forming candle contributes no average or confirmed crossover. Replay fills occur at the next eligible recorded observation. The historical simulator decides at the candle close and uses the next available bar’s open for the fill. Both assume zero fees. The paper ledger uses weighted average cost. Reapplying the same replay signal creates no duplicate order.
+A controlled replay test held the decision request open. The Next control was still enabled, exposing the next price before the order could be queued. Replay now waits for the check. In the regression, a short SMA of 16 crossed above a long SMA of 13. A reviewed buy filled four simulated shares at $100 on the next observation, leaving $600. A separate reviewer veto created no order. These are regression examples.
 
-## Verification
+## Demonstration and release
 
-- Four unit tests passed. I compared SMA values and crossover markers with hand-calculated results and compared full-batch output with incremental replay. The tests also checked an unfinished candle, weighted average cost, next-bar backtest fills, and an order that ran out of data before it could fill.
-- I reproduced a timing issue in recorded replay. Clicking **Next observation** while a crossover request was still being submitted could advance the chart before the paper order was queued. In local application commit `337c6cf`, replay waits for submission to finish. All four unit tests and seven Edge scenarios passed on the repaired version.
-- In the eight-observation test session, the short SMA crossed above the long SMA at 16.00 versus 13.00. Applying the signal twice queued one buy. The next observation filled one share at $7, leaving $993 cash. After the downward crossover, the close filled at $100, leaving zero shares, $1,093 cash, and $93 realized profit. Running the separate $100 backtest then produced $96 ending equity while the replay account still held $1,093.
-- On the partial November 13 AAPL recording, the browser showed 42 account valuations, 15 fills, and $1,002.34 ending equity from $1,000 using SMA windows 2 and 3 and two shares per buy. A separate hand-worked example produced $96 from $100.
-- GitHub Actions passed all four unit tests and seven browser scenarios on the published application version `b3e9c43`. The later replay timing fix in `337c6cf` was verified locally. [Published workflow run](https://github.com/nikhilrajk21/Assignment-4---Mock-Stock-/actions/runs/44601056708)
+Capture one 30-60 second clip on fresh Yahoo WebSocket data. Show the source time and SMA, checked decision and ledger result, the saved chart, grounded chat and a brief audible exchange. Mention the delayed-request test while showing the decision or fill. End voice and show microphone release.
 
-## Limitations
+Candidate commit, candidate CI run and accessible video link are pending review and recording. Only this report is intended for Canvas after those references have been verified.
 
-The recorded AAPL sample covers parts of one session. Quote-derived opens approximate fill prices. Missing intervals, fees, spreads, slippage, and a different choice of windows could materially change results. The recorded export uses observations received by each bar’s close. Other imported CSVs may contain later revisions. These runs establish expected simulator behavior on the examples. They do not establish future returns.
-
-## Repository and evidence
-
-- [GitHub repository](https://github.com/nikhilrajk21/Assignment-4---Mock-Stock-)
-- [Published commit b3e9c43ffc82859d93426d5e9235862011aa7be6](https://github.com/nikhilrajk21/Assignment-4---Mock-Stock-/commit/b3e9c43ffc82859d93426d5e9235862011aa7be6)
-- [Setup and usage](https://github.com/nikhilrajk21/Assignment-4---Mock-Stock-/blob/b3e9c43ffc82859d93426d5e9235862011aa7be6/README.md#part-42-strategy-and-backtest)
-- [Verification log](https://github.com/nikhilrajk21/Assignment-4---Mock-Stock-/blob/b3e9c43ffc82859d93426d5e9235862011aa7be6/docs/verification.md#graded-part-42-acceptance-checks)
-- [AI use disclosure](https://github.com/nikhilrajk21/Assignment-4---Mock-Stock-/blob/b3e9c43ffc82859d93426d5e9235862011aa7be6/AI-USE.md)
-
-## Video Link
-
-[Workstation demonstration](https://drive.google.com/file/d/1fhG4qB_kOzieyWNSN9yR0jRWTg3zKpTi/view?usp=sharing) (4 minutes 48 seconds). The required 30–60 second cut is pending.
+[Published starting commit](https://github.com/nikhilrajk21/Assignment-4---Mock-Stock-/commit/fa772308fff77b4eb37efb4a1546b7f778c0c5db) | [Verification evidence](docs/verification.md#prompt-23--fresh-websocket-decisions) | [AI use](AI-USE.md)

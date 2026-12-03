@@ -77,3 +77,16 @@ def trading_sessions(minutes: list[Minute]) -> list[tuple[datetime, datetime]]:
         (row.market_open.to_pydatetime(), row.market_close.to_pydatetime())
         for row in schedule.itertuples()
     ]
+
+
+def live_trading_sessions(minutes: list[Minute], interval: str) -> list[tuple[datetime, datetime]]:
+    """Keep live intraday indicators within the latest observed regular session."""
+    sessions = trading_sessions(minutes)
+    if interval == "1d":
+        return sessions
+    starts = [datetime.fromisoformat(minute.candle["timestamp"]) for minute in minutes]
+    for session in reversed(sessions):
+        opening, closing = session
+        if any(opening <= start < closing for start in starts):
+            return [session]
+    return []

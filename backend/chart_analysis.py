@@ -192,7 +192,7 @@ def analyze_chart(store, payload):
     adequate = bool(history and history.get("bars") and not history.get("error") and has_regular
                     and extended and not replay and current_history
                     and snapshot.get("source") == "recorded"
-                    and snapshot.get("market_data_label") == "Recorded Yahoo Finance")
+                    and snapshot.get("market_data_label") in {"Recorded Yahoo Finance", "Live Yahoo Finance WebSocket"})
     comparable_outcomes = [
         item for item in coverage["comparables"] if item.get("outcome") is not None
     ] if extended else []

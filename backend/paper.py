@@ -14,6 +14,7 @@ from pydantic import BaseModel, Field, StringConstraints, model_validator
 
 from backend import pnl
 from backend.replay import execution_observations
+from backend.yahoo_probe import MAX_QUOTE_AGE
 
 Quantity = Annotated[int, Field(strict=True, gt=0, le=1_000_000_000)]
 Step = Annotated[int, Field(strict=True, ge=0)]
@@ -68,14 +69,16 @@ class MarketPrice:
     source_time_ms: int
     received_at: datetime
     price: Decimal
+    transport: str | None = None
 
     @classmethod
     def from_row(cls, row) -> "MarketPrice | None":
         row_id, source_time, received, raw = row[:4]
         try:
-            price = Decimal(str(json.loads(raw)["price"]))
+            source = json.loads(raw)
+            price = Decimal(str(source["price"]))
             if price.is_finite() and price > 0:
-                return cls(row_id, source_time, datetime.fromisoformat(received), price)
+                return cls(row_id, source_time, datetime.fromisoformat(received), price, source.get("transport"))
         except (KeyError, InvalidOperation, ValueError):
             pass
         return None
@@ -370,8 +373,8 @@ class PaperStore:
         """Fill live pending orders from the first eligible saved quote, including after restart."""
         with self.transaction() as db:
             pending = db.execute("""
-                SELECT * FROM paper_orders
-                WHERE status='pending' AND replay_key IS NULL ORDER BY id
+                SELECT o.*, EXISTS(SELECT 1 FROM paper_automation_attempts a WHERE a.order_id=o.id) AS automated
+                FROM paper_orders o WHERE o.status='pending' AND o.replay_key IS NULL ORDER BY o.id
             """).fetchall()
             if not pending:
                 return
@@ -383,9 +386,11 @@ class PaperStore:
                 quote = MarketPrice.from_row(row)
                 if quote is None:
                     continue
+                fresh_ws = (quote.transport == "websocket" and
+                            0 <= datetime.now(timezone.utc).timestamp() - quote.source_time_ms / 1000 <= MAX_QUOTE_AGE)
                 remaining = []
                 for order in pending:
-                    if (row["symbol"] == order["symbol"]
+                    if ((not order["automated"] or fresh_ws) and row["symbol"] == order["symbol"]
                             and quote.observation_id > order["after_observation_id"]
                             and quote.received_at >= datetime.fromisoformat(order["submitted_at"])):
                         cash, shares = self._balance(db, order["symbol"])

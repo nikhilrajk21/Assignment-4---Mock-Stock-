@@ -1,4 +1,4 @@
-import { h, onMounted, onUnmounted, ref, shallowRef } from 'vue'
+import { h, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue'
 
 function gatherIce(peer, signal) {
   if (peer.iceGatheringState === 'complete') return Promise.resolve()
@@ -23,9 +23,11 @@ function gatherIce(peer, signal) {
 
 export default {
   props: { newest: Object },
-  setup(props) {
+  emits: ['select-decision'],
+  setup(props, { emit }) {
     const choices = shallowRef([])
     const selected = ref('')
+    watch(selected, value => emit('select-decision', value))
     const phase = ref('idle')
     const microphone = ref(false)
     const microphoneDevices = shallowRef([])

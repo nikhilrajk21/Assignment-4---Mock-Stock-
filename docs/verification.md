@@ -361,3 +361,61 @@ In Edge, the initial simulated outage check found that reconnect attempts replac
 The controlled Edge scenario now follows the same four HTTPS-shaped observations through the chart, a stale event, an upstream disconnect, and replay. Observation 4 displayed the same close of 104 and matched the source and receipt timestamps stored in SQLite. A read after replay matched all four saved rows, including timestamps and source payloads. The test passed locally and was added to the local GitHub Actions configuration.
 
 All six unit tests, seven workstation browser scenarios, and the production build passed. The recorded AAPL CSV again showed 42 valuations, 15 fills, and $1,002.34 ending equity in Edge.
+
+## Prompt 23 — Fresh WebSocket decisions
+
+### Controlled regressions
+
+The delayed analysis request reproduced an enabled **Next observation** control at replay step 5. Advancing could expose the next recorded price before automation had queued the checked order. In the corrected browser run, replay waited for the decision. The account filled four shares at $100, then sold one at $110 and closed the other three at $105. Edge and SQLite agreed on $1,025 cash, zero shares, $25 realized P&L, and $0 unrealized P&L. A reviewer veto appeared with its reason. Asking chat about the fill and veto preserved all paper tables.
+
+The controlled API check verifies stale evidence, a malformed model response, duplicate submission, and a missing voice key. With the live clock and observations controlled, the WebSocket gate rejected both a disconnected feed and HTTPS. Only WebSocket rows contributed to the close of 19 and SMA values of 16 and 13. An HTTPS row left the approved order pending. The next WebSocket quote filled four shares at $100, with $600 cash and four shares recorded. The chat request used that exact SQLite outcome. Edge separately showed denied microphone access and failed WebRTC setup, including release of the browser's test audio track.
+
+On December 3, all seven unit tests, the seven-scenario workstation browser suite, the standalone upstream browser fixture, and the decision and chat checks passed locally. The P&L scenario logged transient connection errors during its deliberate FastAPI restart and then matched all five expected valuation rows. The production build passed in a temporary clone of the published baseline with the candidate changes applied and the installed frontend dependencies reused.
+
+### Yahoo transport
+
+On December 2, an evening HTTPS probe returned $350.95 at source time 21:00:01 UTC and classified it as stale. One WebSocket run showed a disconnect with zero rows. Another stored five fresh quotes after hours. No regular-session candles were available for a model decision during those runs.
+
+During the December 3 regular session, the Edge live smoke test showed the 15:50 UTC AAPL candle at $344.98. It stopped the Yahoo worker, observed the disconnect while the browser connection remained active, and replayed row 1. Replay showed source time 15:50:20 UTC, receipt time 15:50:21.405249 UTC, and the matching close of $344.98. The SQLite observation rows were identical before and after replay.
+
+A second regular-session run waited for a new chart minute. Yahoo source timestamps advanced from 15:51:22 to 15:52:00 UTC. The latter source time was observed in SQLite at 15:52:02.349629 UTC, and the 15:52 candle displayed $344.80, matching a stored quote from that minute. Stopping the worker again produced the visible disconnect. Replay showed the first receipt at 15:51:22.509966 UTC with a close of $344.56 and preserved all observation rows.
+
+### Live chart through the decision and paper account
+
+The independent December 3 live workflow saved decision `cdc9d1b4e5a84a6988442b5662c4e10c` for AAPL at one-minute resolution. Its completed 15:52 UTC candle closed at $344.9301. The last source observation at the cutoff was 15:52:50 UTC, the cutoff was 15:53:00 UTC, and the saved PNG covered 15:51 through 15:52 UTC. The short SMA was 344.87505 and the long SMA was 344.7700333333, with no confirmed crossover. The frozen balance was $1,000 cash and zero shares.
+
+The Decisions API returned HTTP 401. The automation recorded an ineligible provider-error skip. The paper API still showed $1,000 cash, zero shares and an empty order list. The PNG capture and input linkage passed. A provider vision answer, checked proposal and simulated trade remain pending. Automatic approval review declined the separate live chat request because it would send the selected saved decision to OpenAI using the configured key. Live chat, physical microphone and speaker verification, and the final video remain pending.
+
+After the local key was updated, a new regular-session run saved decision `951d507f79c34701b60d582e36e05c77`. The AAPL one-minute candle at 16:04 UTC closed at $345.45. The last source timestamp was 16:04:57 UTC and the candle cutoff was 16:05:00 UTC. The short and long SMAs were 345.30 and 345.2583333333. The model reported no visible crossover and sufficient chart evidence. Python also calculated no crossover. The analyst proposed `wait`, the reviewer returned `accept`, and automation recorded `no_order` with the explanation “Wait leaves the account as it is.” The frozen balance was $1,000 cash and zero shares. This verifies a checked skip on fresh Yahoo WebSocket data and links the live provider's vision answer to the saved PNG.
+
+For the next confirmed downward crossover, the 16:06 UTC candle closed at $345.34. The short SMA was 345.405 and the long SMA was 345.4066666667. The model read the downward crossover, judged the visual evidence sufficient, and proposed `wait` for the flat account. The reviewer accepted and automation recorded `no_order`. The source observation was 16:06:57 UTC, the cutoff was 16:07:00 UTC, and the saved decision ID was `1c23d1bfc777414b8b355f12d63be382`.
+
+The student authorized one live Responses request for decision `951d507f79c34701b60d582e36e05c77`. Chat returned the exact ID, `wait`, `accept`, no order, $1,000 cash, and zero shares. The response's evidence linked the same ID and outcome. The serialized paper API state matched before and after the request. The physical audio retest is deferred until the student is available.
+
+The 16:07 UTC candle exercised an independent check on the live response. The model reported a downward crossover and the reviewer accepted its proposal, but Python calculated no new crossover at the cutoff. Decision `66bfca555c444d579d59ed6b9d76c16d` recorded `conflicting_signal` and the automation history marked it ineligible with the matching explanation. No order was placed.
+
+The same run filled the first approved buy. The 16:09 UTC candle closed at $345.42, using a last source timestamp of 16:09:58 UTC and a cutoff of 16:10:00 UTC. The short SMA crossed above the long SMA at 345.33 versus 345.2866666667. The model read the upward crossover and proposed buying one share with $1,000 cash and zero shares. The reviewer accepted. Decision `8995d792cd674059a124edfe2d003e2d` linked paper order 1 and fresh WebSocket observation 521. The quote source time was 16:10:08 UTC and the fill was recorded at 16:10:09.105517 UTC. SQLite showed one share bought at $345.54, $654.46 cash, one share held, and $0 realized and unrealized P&L at the fill. The browser run then passed the visible upstream disconnect and same-recording replay checks, ending with exit code 0.
+
+### Independent market-hours acceptance rerun
+
+On December 3 the standalone Edge test verified advancing Yahoo WebSocket source times from 16:39:26 to 16:40:20 UTC, a matching displayed candle, a visible upstream outage, and replay with unchanged observation rows. The initial integrated run returned HTTP 401 with the inherited OpenAI key and created no order. A process-scoped retry loaded the project `.env` and passed. It returned a reviewed WAIT for decision `0b14a127c862484d92493a55a5dc4be6`. The independently recalculated SMAs matched the saved chart snapshot, and the selected decision and no-order outcome matched the grounded chat reply. The paper account held $1,000 and zero shares after the skip and chat.
+
+For the 16:49 UTC candle the short SMA crossed above the long SMA at 344.93 versus 344.92. The chart model agreed and the reviewer accepted BUY. Decision `8592b1fa60eb4d1291d765eb5e568ac2` linked order 1 to Yahoo WebSocket observation 511. One simulated share filled at $344.98 at 16:50:04.193643 UTC, leaving $655.02 cash and one share. Realized and unrealized P&L were both zero at the fill. The integrated browser run finished with the verified outage and replay sequence.
+
+Seven unit tests, four non-voice controlled API or reference scripts, and ten non-voice Edge scenarios passed across the first run and rerun. The historical vision fixture initially omitted `retrieved_at` and correctly triggered the evidence gate. With the fixture timestamp corrected, it verified all three model choices and persisted image evidence without orders. The clean copy reused installed dependencies and passed the production build. Its first replay launch timed out during Vite dependency re-optimization and passed after the rerun used a separate cache. The physical voice check and video are user UAT items.
+
+### Prompt 25 — Live session and saved-decision context
+
+On December 3, Edge verified that Yahoo WebSocket source time advanced from 17:58:41 to 17:59:00 UTC. The 17:59 candle's close of 345.625 matched a saved observation. Stopping only the upstream worker showed a disconnect. Replay showed the earlier quote at 345.65 and verified that SQLite observation rows were unchanged.
+
+The browser regression reproduced a live candle-selection defect. The chart received a new completed candle while the inspector kept the previous candle selected. The inspector now follows the latest completed candle by default. Selecting a historical candle explicitly pins it, and **Follow latest completed candle** resumes following. The corrected browser test passed through the new candle, manual inspection, return to latest, outage, and replay.
+
+Live intraday candles use the latest observed regular session in both the chart feed and decision snapshot. The added unit test confirms that the previous session and premarket quote cannot supply bars to the current intraday SMA, while daily candles retain both sessions. The saved-decision chat instructions now name the selected ticker, interval, and candle time and limit factual claims to that SQLite decision. Eight unit tests and the controlled chat verification passed.
+
+The revised market-hours browser run passed through a fresh Yahoo WebSocket chart, live model decision, grounded text, simulated buy, outage, and same-recording replay. At 18:03 UTC, independently averaging the saved AAPL closes of 345.61, 345.685, and 345.5928 reproduced the two-bar SMA of 345.6389 and three-bar SMA of 345.6292666667. The snapshot cutoff was 18:04 UTC. Chat identified AAPL, the one-minute candle time, and the exact decision `1a3ae1d6c9c8441293378e5eb587aeda`. Its outcome matched the ineligible provider-evidence skip, $1,000 cash, and zero shares and orders. The later 18:04 UTC downward crossover returned an accepted WAIT without an order.
+
+At 18:05 UTC, the short SMA of 345.66 crossed above the long SMA of 345.6376. The chart reading agreed and the reviewer accepted BUY. The next eligible fresh WebSocket observation filled one simulated share at $345.65, leaving $654.35 cash and one share. The outage and replay then passed with unchanged SQLite rows. The six non-voice focused browser scenarios and production build also passed. Separate vision and audio UAT remain with the student.
+
+### Prompt 26 — Release review
+
+The release check passed all eight unit tests, the controlled Part 4.3 API checks, all seven Edge workstation scenarios, the standalone feed and replay browser test, and the production build. The staged review included only project source, tests, configuration examples, and documentation. The working `.env`, SQLite data, and generated files were excluded. The report remains a draft pending the student's instructor-facing walkthrough and physical audio evidence.

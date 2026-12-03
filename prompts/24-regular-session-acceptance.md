@@ -1,0 +1,3 @@
+# Prompt 24 — Regular-session acceptance
+
+Resume the Part 4.3 worktree and preserve existing edits. Use the regular Nasdaq session to verify advancing Yahoo Finance WebSocket source timestamps, chart updates and SQLite receipt. Interrupt the upstream worker and replay the same saved quote. Independently follow fresh live chart evidence through a checked AI decision and its simulated action or explained skip. Verify grounded text, vision and two-way speech against the saved result. Use recorded or synthetic data for replay and regressions. Keep credentials out of the evidence and present the diff before publication.

@@ -19,10 +19,12 @@ export default {
     context: { type: Object, required: true },
     visibleRange: Function,
   },
-  setup(props) {
+  emits: ['replayAnalysis'],
+  setup(props, { emit }) {
     const state = shallowRef(null)
     const busy = ref(false)
     const error = ref('')
+    const replayPending = ref(0)
     const buySize = ref('1')
     const sellSize = ref('1')
     const controller = new AbortController()
@@ -107,7 +109,13 @@ export default {
       const range = props.visibleRange()
       for (const candle of fresh) {
         seen.add(candle.timestamp)
-        queue = queue.then(() => analyze(candle, selection, generation, range))
+        if (selection.replay) {
+          replayPending.value++
+          emit('replayAnalysis', true)
+        }
+        queue = queue.then(() => analyze(candle, selection, generation, range)).finally(() => {
+          if (selection.replay && --replayPending.value === 0) emit('replayAnalysis', false)
+        })
       }
     })
 
@@ -139,6 +147,7 @@ export default {
         state.value?.enabled ? 'Stop paper automation' : 'Start paper automation'),
       ]),
       h('p', { role: 'status' }, state.value?.enabled ? 'Paper automation is running.' : 'Paper automation is stopped.'),
+      replayPending.value > 0 && h('p', { role: 'status' }, 'Checking the completed candle before replay advances.'),
       error.value && h('p', { role: 'status' }, error.value),
       state.value?.attempts.length > 0 && h('div', { class: 'paper-table-scroll' }, [
         h('table', { class: 'paper-table', 'aria-label': 'Paper automation history' }, [

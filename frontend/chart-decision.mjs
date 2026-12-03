@@ -38,6 +38,8 @@ export default {
   setup(props) {
     const preview = shallowRef(null)
     const decision = shallowRef(null)
+    const selectedDecisionId = ref('')
+    const saved = shallowRef(null)
     const chartReading = shallowRef(null)
     const assessment = shallowRef(null)
     const historicalPreview = shallowRef(null)
@@ -45,6 +47,20 @@ export default {
     const busy = ref(false)
     const lifetime = new AbortController()
     onUnmounted(() => lifetime.abort())
+
+    async function selectDecision(id) {
+      selectedDecisionId.value = id
+      saved.value = null
+      if (!id) return
+      try {
+        const response = await fetch('/api/decisions/' + encodeURIComponent(id), { signal: lifetime.signal })
+        if (!response.ok) throw new Error('Could not load the saved chart.')
+        const result = await response.json()
+        if (selectedDecisionId.value === id) saved.value = result
+      } catch (error) {
+        if (!lifetime.signal.aborted && selectedDecisionId.value === id) message.value = error.message
+      }
+    }
 
     async function ask(mode = 'paper') {
       if (busy.value || !props.selection) return
@@ -143,8 +159,20 @@ export default {
           return [h('dt', { key: question.name }, question.instructions), h('dd', answer?.choice ?? 'Unavailable')]
         })),
       ]),
-      h(DecisionVoice, { key: 'decision-voice', newest: decision.value }),
-      h(ChartChat, { selection: props.selection, visibleRange: props.visibleRange, post }),
+      h(DecisionVoice, { key: 'decision-voice', newest: decision.value,
+        onSelectDecision: selectDecision }),
+      saved.value && h('details', { key: saved.value.id }, [
+        h('summary', 'View saved chart and decision'),
+        h('figure', { class: 'chart-decision-preview' }, [
+          h('figcaption', [saved.value.snapshot.symbol, saved.value.snapshot.timeframe,
+            saved.value.snapshot.market_data_label, 'Cutoff ' + saved.value.snapshot.cutoff].join(' · ')),
+          saved.value.image_data && h('img', { src: saved.value.image_data, alt: 'Chart supplied for the selected decision' }),
+        ]),
+        h('p', saved.value.explanation),
+        saved.value.snapshot.source_time_ms != null && h('p', 'Source time '
+          + new Date(saved.value.snapshot.source_time_ms).toISOString()),
+      ]),
+      h(ChartChat, { decisionId: selectedDecisionId.value, selection: props.selection, visibleRange: props.visibleRange, post }),
     ])
   },
 }

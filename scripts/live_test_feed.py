@@ -12,7 +12,6 @@ if __name__ == "__main__" and sys.argv[1] == "worker":
     import json
     import time
     from datetime import datetime, timezone
-    from backend.yahoo_probe import quote_from_metadata
 
     directory = Path(sys.argv[2])
 
@@ -25,10 +24,8 @@ if __name__ == "__main__" and sys.argv[1] == "worker":
 
     def quote(clock, price, total):
         stamp = datetime.fromisoformat(f"2026-11-09T{clock}+00:00")
-        source = quote_from_metadata("AAPL", {
-            "symbol": "AAPL", "regularMarketTime": int(stamp.timestamp()),
-            "regularMarketPrice": price, "regularMarketVolume": total,
-        })
+        source = {"id": "AAPL", "time": int(stamp.timestamp() * 1000), "price": price,
+                  "day_volume": total, "transport": os.getenv("IST402_YAHOO_TRANSPORT", "websocket")}
         print(json.dumps({"type": "quote", "received_at": datetime.now(timezone.utc).isoformat(),
                           "source": source}), flush=True)
 

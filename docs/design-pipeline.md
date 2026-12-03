@@ -80,3 +80,11 @@ Selected decision ID + WebRTC offer
 ```
 
 `backend/decisions.py` stores the frozen evidence and results. `frontend/decision-capture.mjs` supplies the chart PNG to both manual questions and automation. `backend/automation.py` tracks completed candles and run generations, while `backend/paper.py` owns fill eligibility and the ledger transaction. The deduplication key combines account, strategy, symbol, timeframe, and candle. `backend/voice.py` reads the saved evidence for the selected decision. `frontend/decision-voice.mjs` owns the microphone, peer connection, and playback lifecycle.
+
+## Part 4.3 live data and decision provenance
+
+The worker validates AAPL, price and Yahoo source time before persisting a WebSocket quote. A successful subscription enters the awaiting-quote state. The first accepted observation establishes its source time. The live chart and frozen decision use rows from the current feed run and transport. The freeze stops at candle close and records the observation watermark, source timestamp, chart cutoff, calculated SMAs and the account balance at freeze. Replay reconstructs its own historical cutoff.
+
+The analyst receives the chart PNG and numeric evidence. The image supplies visible candle and line geometry. The numeric series establishes the exact crossover, and cash and holdings constrain the simulated action. Python compares the visual answer with the calculated signal. Automation rechecks feed availability after review and checks age, account eligibility and price before a fill. A saved decision links to its chart and to the fill observation or skip reason. Chat and voice read that same outcome from SQLite.
+
+Replay waits for automatic analysis before exposing the next observation. The delay test holds the model request while checking the Next control. This preserves the order in which the reviewed intent and its execution price become available.
