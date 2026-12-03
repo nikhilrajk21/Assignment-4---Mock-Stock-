@@ -493,7 +493,7 @@ export default {
         ]),
         !candle && h('p', { class: 'market-note' }, 'Candle details appear when data is available.'),
         candle && !isSample && h('p', { class: 'market-note' },
-          'Stream volume is estimated from Yahoo’s running share counter. Gaps can leave volume unknown.'),
+          'Volume is estimated from Yahoo’s running share counter. Gaps can leave volume unknown.'),
         candle?.complete && timeframe.value === '1m' && !isSample && h(VolumeReference, { timestamp: candle.timestamp }),
         renderWindows(),
       ])

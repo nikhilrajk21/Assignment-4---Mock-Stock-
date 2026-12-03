@@ -867,14 +867,35 @@ print(json.dumps({"cash": cash, "shares": shares, "fills": fills}))
     assert.equal(await page.getByLabel('Inspect candle').locator('option').count(), 3)
     assert.ok(await page.locator('.candle-chart__plot canvas').count() > 0)
 
-    const count = execFileSync(python, ['-B', '-c',
-      'import sqlite3,sys; db=sqlite3.connect(sys.argv[1]); print(db.execute("select count(*) from observations").fetchone()[0]); db.close()',
-      join(directory, 'observations.sqlite3')], { encoding: 'utf8' }).trim()
-    assert.equal(count, '4')
+    const readRows = () => JSON.parse(execFileSync(python, ['-B', '-c',
+      'import json,sqlite3,sys; db=sqlite3.connect(sys.argv[1]); print(json.dumps(db.execute("select id, source_time_ms, received_at_utc, source_json from observations order by id").fetchall())); db.close()',
+      join(directory, 'observations.sqlite3')], { encoding: 'utf8' }))
+    const saved = readRows()
+    assert.equal(saved.length, 4)
+    const [, sourceTime, receiptTime, payload] = saved.at(-1)
+    assert.equal(JSON.parse(payload).transport, 'http')
+    await mark('stale')
+    await page.getByText(/Yahoo Finance feed: stale/).waitFor()
     await mark('disconnect')
     await page.getByText(/Yahoo Finance feed: disconnected/).waitFor()
+    const displayed = value => new Date(value).toISOString().slice(0, 19).replace('T', ' ') + ' UTC'
+    const close = page.getByText('Close', { exact: true }).locator('..').locator('dd')
+    assert.equal(Number(await close.innerText()), 104)
+    await page.getByRole('button', { name: 'Replay recorded session' }).click()
+    await page.getByLabel('Recorded session').locator('option').first().waitFor({ state: 'attached' })
+    await page.getByRole('button', { name: 'Start replay' }).click()
+    await page.getByText(/Observation 1 of 4/).waitFor()
+    for (let step = 2; step <= 4; step += 1) {
+      await page.getByRole('button', { name: 'Next observation' }).click()
+      await page.getByText(new RegExp(`Observation ${step} of 4`)).waitFor()
+    }
+    const frame = await page.getByText(/Observation 4 of 4/).innerText()
+    assert.ok(frame.includes('Source ' + displayed(sourceTime)), frame)
+    assert.ok(frame.includes('Received ' + displayed(receiptTime)), frame)
+    assert.equal(Number(await close.innerText()), 104)
+    assert.deepEqual(readRows(), saved)
     assert.deepEqual(errors, [])
-    console.log('PASS: Edge timeframe, aligned chart, updated and appended candles, SQLite rows, and upstream disconnect')
+    console.log('PASS: chart updates, stale and disconnected states, same-recording replay, and unchanged SQLite rows')
   }
 } catch (error) {
   if (page) console.error(await page.locator('body').innerText())

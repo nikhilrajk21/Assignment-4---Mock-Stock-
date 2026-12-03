@@ -12,6 +12,7 @@ if __name__ == "__main__" and sys.argv[1] == "worker":
     import json
     import time
     from datetime import datetime, timezone
+    from backend.yahoo_probe import quote_from_metadata
 
     directory = Path(sys.argv[2])
 
@@ -24,21 +25,25 @@ if __name__ == "__main__" and sys.argv[1] == "worker":
 
     def quote(clock, price, total):
         stamp = datetime.fromisoformat(f"2026-11-09T{clock}+00:00")
+        source = quote_from_metadata("AAPL", {
+            "symbol": "AAPL", "regularMarketTime": int(stamp.timestamp()),
+            "regularMarketPrice": price, "regularMarketVolume": total,
+        })
         print(json.dumps({"type": "quote", "received_at": datetime.now(timezone.utc).isoformat(),
-                          "source": {"id": "AAPL", "time": str(int(stamp.timestamp() * 1000)),
-                                     "price": price, "day_volume": str(total)}}), flush=True)
+                          "source": source}), flush=True)
 
     if (directory / "disconnect").exists():
         time.sleep(35)
         raise SystemExit(0)
     wait_for("begin")
-    print('{"type":"subscribed"}', flush=True)
     quote("14:59:59", 99, 1000)
     quote("15:00:05", 100, 1004)
     wait_for("update")
     quote("15:00:50", 101, 1011)
     wait_for("append")
     quote("15:01:05", 104, 1015)
+    wait_for("stale")
+    print('{"type":"stale"}', flush=True)
     wait_for("disconnect")
 elif __name__ == "__main__":
     from backend.main import app

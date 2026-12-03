@@ -5,7 +5,6 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 import json
 import logging
-import math
 import os
 from pathlib import Path
 import subprocess
@@ -15,12 +14,12 @@ from collections.abc import Callable
 from backend.candles import aggregate_minutes
 from backend.observations import DEFAULT_DATABASE, ObservationStore
 from backend.timeframes import roll_up, trading_sessions
-from backend.yahoo_probe import matches_quote
+from backend.yahoo_probe import quote_is_fresh, read_quote
 
 SYMBOL = "AAPL"
 SOURCE = "Yahoo Finance"
-STALE_AFTER = 25
-IDLE_TIMEOUT = 90
+POLL_INTERVAL = 30
+WORKER_TIMEOUT = 60
 LOGGER = logging.getLogger(__name__)
 
 
@@ -28,7 +27,6 @@ LOGGER = logging.getLogger(__name__)
 class LiveFeed:
     store: ObservationStore
     status: str = "disabled"
-    last_activity: float = 0
     on_recorded: Callable[[], None] | None = None
 
     @classmethod
@@ -63,55 +61,40 @@ class LiveFeed:
         }
 
     async def run(self) -> None:
-        """Keep a single isolated subscription worker and back off on disconnect."""
-        delay = 1
+        """Keep one isolated HTTP polling worker and back off on disconnect."""
+        delay = POLL_INTERVAL
         while True:
-            self.status = "connecting"
             try:
                 await self._consume_worker()
             except (TimeoutError, OSError, ValueError) as error:
-                LOGGER.warning("Yahoo subscription ended: %s", error)
+                LOGGER.warning("Yahoo HTTP polling ended: %s", error)
             finally:
                 self.status = "disconnected"
             if os.environ.get("IST402_TEST_SINGLE_SUBSCRIPTION") == "1":
                 return
             await asyncio.sleep(delay)
-            delay = min(delay * 2, 30)
+            delay = min(delay * 2, 300)
 
     async def _consume_worker(self) -> None:
-        # A separate process lets us stop yfinance even if its listener stalls.
+        # Keep a deadline even if an HTTP call inside yfinance stalls.
         process = await asyncio.create_subprocess_exec(
             sys.executable, "-B", "-m", "backend.live_feed",
             stdout=asyncio.subprocess.PIPE,
             creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0,
         )
-        clock = asyncio.get_running_loop()
         try:
             while True:
-                waiting = IDLE_TIMEOUT - (clock.time() - self.last_activity)
-                if self.status != "stale":
-                    waiting = STALE_AFTER
-                if waiting <= 0:
-                    break
-                try:
-                    line = await asyncio.wait_for(process.stdout.readline(), timeout=waiting)
-                except TimeoutError:
-                    if self.status != "connected":
-                        break
-                    self.status = "stale"
-                    continue
+                line = await asyncio.wait_for(process.stdout.readline(), timeout=WORKER_TIMEOUT)
                 if not line:
                     break
                 event = json.loads(line)
-                if event["type"] == "subscribed":
-                    self.last_activity = clock.time()
-                    self.status = "connected"
+                if event["type"] == "stale":
+                    self.status = "stale"
                 elif event["type"] == "quote":
                     received = datetime.fromisoformat(event["received_at"])
                     _, created = await asyncio.to_thread(self.store.record, event["source"], received)
                     if created and self.on_recorded is not None:
                         await asyncio.to_thread(self.on_recorded)
-                    self.last_activity = clock.time()
                     self.status = "connected"
         finally:
             if process.returncode is None:
@@ -122,34 +105,21 @@ class LiveFeed:
             await process.wait()
 
 
-def valid_observation(message: dict) -> bool:
-    if not matches_quote(message, SYMBOL):
-        return False
-    try:
-        if not math.isfinite(float(message["price"])):
-            return False
-        timestamp = datetime.fromtimestamp(int(message["time"]) / 1000, timezone.utc)
-        if timestamp.year < 1970:
-            return False
-        volume = message.get("day_volume")
-        return volume is None or (str(volume).isdigit() and int(volume) >= 0)
-    except (ValueError, TypeError, OverflowError, OSError):
-        return False
-
-
-async def subscribe_worker() -> None:
-    from yfinance import AsyncWebSocket
-
-    def receive(message: dict) -> None:
-        received_at = datetime.now(timezone.utc).isoformat()
-        if valid_observation(message):
-            print(json.dumps({"type": "quote", "received_at": received_at, "source": message}), flush=True)
-
-    async with AsyncWebSocket(verbose=False) as client:
-        await client.subscribe(SYMBOL)
-        print(json.dumps({"type": "subscribed"}), flush=True)
-        await client.listen(receive)
+async def poll_worker() -> None:
+    while True:
+        try:
+            quote = await asyncio.to_thread(read_quote, SYMBOL)
+        except Exception as error:
+            LOGGER.warning("Yahoo Finance HTTP request failed: %s", error)
+            return
+        received_at = datetime.now(timezone.utc)
+        if quote_is_fresh(quote, received_at):
+            event = {"type": "quote", "received_at": received_at.isoformat(), "source": quote}
+        else:
+            event = {"type": "stale"}
+        print(json.dumps(event), flush=True)
+        await asyncio.sleep(POLL_INTERVAL)
 
 
 if __name__ == "__main__":
-    asyncio.run(subscribe_worker())
+    asyncio.run(poll_worker())

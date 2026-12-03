@@ -41,7 +41,7 @@ Volume sums increases in the cumulative share count. A missing counter, missing 
 
 ### Live updates
 
-The FastAPI lifespan optionally starts one Yahoo worker. The worker timestamps received messages, and the backend stores them in SQLite. The WebSocket reads the same one-minute aggregation and exchange calendar rollup as history, with feed and completion metadata alongside each candle. Vite proxies the WebSocket to Vue, which applies updates by timestamp and keeps synthetic candles separate from recorded observations.
+The FastAPI lifespan optionally starts one Yahoo worker. The worker polls Yahoo Finance over HTTPS about every 30 seconds, retains Yahoo's regular-market quote timestamp, and timestamps receipt locally. The backend stores fresh observations in SQLite. Stale quotes are skipped, and HTTP failures trigger a retry with backoff. The app's WebSocket reads the same one-minute aggregation and exchange calendar rollup as history, with feed and completion metadata alongside each candle. Vite proxies the WebSocket to Vue, which applies updates by timestamp and keeps synthetic candles separate from recorded observations.
 
 ### Replay
 

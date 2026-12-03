@@ -341,3 +341,23 @@ The original sequential SMA smoke test passed. In a second run, delaying the cro
 Replay controls now wait while the paper order is being submitted. The account shows a submission status until the request settles. After the repair, Edge kept observation 5 in place, queued one buy, and ignored a duplicate request. Observation 6 filled one share at $7 and displayed $993 cash and one share. The close filled at $100 on observation 8, leaving $1,093 cash, zero shares, and $93 realized P&L. In the same browser session the synthetic backtest bought at $10, sold at $8, and ended at $96 with a −4.00% return. The replay balance remained $1,093.
 
 The recorded AAPL backtest passed separately with 42 valuations, 15 fills, and $1,002.34 ending equity. The four Part 4.2 unit tests, production build, all seven scenarios in `node frontend/scripts/smoke-workstation.mjs`, and the final focused run with the crossover request held until the button check passed.
+
+## Prompt 20 — Yahoo Finance live configuration
+
+Created the ignored project-root `.env` with `IST402_YAHOO_LIVE=1`. `python-dotenv` parsed the setting, and the active interpreter imported the pinned `yfinance` version 1.8.0. The workstation uses Yahoo Finance's WebSocket through `AsyncWebSocket` without an API key. An existing process variable takes precedence over `.env`.
+
+On December 2 after the regular Nasdaq session, `python -B -m backend.yahoo_probe AAPL --timeout 15` reported that the connection opened, then exceeded its deadline before receiving a quote. The probe ran without a database target. A regular-session run still needs to verify a fresh quote, the chart update, the deliberate upstream outage, and replay of the same recording.
+
+## Prompt 21 — Yahoo Finance HTTP polling
+
+Upstream quote collection now uses the pinned `yfinance` package over HTTPS. It reads the regular-market price, source timestamp, and cumulative volume when present, then samples a new quote about every 30 seconds. A provider response older than 120 seconds sets the stale status without creating a new observation. The SQLite replay format stays compatible with previously stored quote rows. The local `.env` uses `IST402_YAHOO_LIVE=1`, and the matching `.env.example` contains no credentials.
+
+The first real HTTP probe reached Yahoo but exposed a timestamp conversion issue. `yfinance` presents the provider epoch as a timezone-aware timestamp. After normalizing it, the December 2 after-hours probe returned AAPL at $350.95 with a cumulative volume of 30,771,773 and `fresh: false`. This verified HTTP retrieval and stale detection. It did not record the cached quote. All six unit tests passed, including the two HTTP timestamp, volume, and freshness checks.
+
+In Edge, the initial simulated outage check found that reconnect attempts replaced the disconnected state before the test could observe it. The worker now retains the disconnected state until a successful poll and waits before retrying. The rerun passed the chart update, new candle, SQLite rows, and upstream disconnect checks. The separate legacy replay run passed twice through the same fixture, preserved SQLite rows, and reproduced the late quote and volume. A regular-session run still needs to verify a fresh HTTP quote through the chart, outage, and replay together.
+
+## Prompt 22 — Part 4.1 and 4.2 acceptance review
+
+The controlled Edge scenario now follows the same four HTTPS-shaped observations through the chart, a stale event, an upstream disconnect, and replay. Observation 4 displayed the same close of 104 and matched the source and receipt timestamps stored in SQLite. A read after replay matched all four saved rows, including timestamps and source payloads. The test passed locally and was added to the local GitHub Actions configuration.
+
+All six unit tests, seven workstation browser scenarios, and the production build passed. The recorded AAPL CSV again showed 42 valuations, 15 fills, and $1,002.34 ending equity in Edge.
