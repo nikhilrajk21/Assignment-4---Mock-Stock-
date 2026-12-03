@@ -41,6 +41,11 @@ const chartDecision = history || voice || process.argv.includes('--chart-decisio
 const demo = process.argv.includes('--part-4-2-demo')
 const chat = process.argv.includes('--chart-chat')
 const liveChat = process.argv.includes('--chart-chat-live')
+function assertEmptyChatLedger() {
+  const query = 'import json,sqlite3,sys; db=sqlite3.connect(sys.argv[1]); print(json.dumps([db.execute("select count(*) from paper_orders").fetchone()[0],db.execute("select count(*) from paper_fills").fetchone()[0]])); db.close()'
+  const counts = JSON.parse(execFileSync(python, ['-B', '-c', query, join(directory, 'observations.sqlite3')], { encoding: 'utf8' }))
+  assert.deepEqual(counts, [0, 0], 'Chart chat must leave the disposable paper ledger empty')
+}
 const sma = chartDecision || demo || process.argv.includes('--sma')
 const automation = process.argv.includes('--automation')
 const paper = process.argv.includes('--paper')
@@ -99,17 +104,18 @@ for source, receipt, price, total in fixture:
 `, join(directory, 'observations.sqlite3'), volumeReference ? 'volume-reference'
   : automation ? 'automation' : paper ? 'paper' : sma ? 'sma' : 'replay'], { cwd: root })
 }
+const syntheticOnly = chat || liveChat || process.argv.includes('--classroom-assessment')
 const args = (chartDecision || automation || chat) && !live
   ? ['-B', '-m', 'scripts.chart_decision_test_app', String(port), directory, chat ? 'chat' : automation ? 'automation' : history ? 'history' : 'chart']
   : indicators
   ? ['-B', '-c',
     'from pathlib import Path; import sys, uvicorn; import backend.main as app; app.CANDLE_FILE = Path(sys.argv[1]); uvicorn.run(app.app, host="127.0.0.1", port=int(sys.argv[2]))',
     join(directory, 'indicator-fixture.csv'), String(port)]
-  : live || replay || pnl
+  : live || replay || pnl || syntheticOnly
   ? ['-B', '-m', 'uvicorn', 'backend.main:app', '--host', '127.0.0.1', '--port', String(port)]
   : ['-B', '-m', 'scripts.live_test_feed', String(port), directory]
 const spawnBackend = () => spawn(python, args, {
-  env: { ...process.env, IST402_YAHOO_LIVE: replay || indicators || pnl ? '0' : '1',
+  env: { ...process.env, IST402_YAHOO_LIVE: replay || indicators || pnl || syntheticOnly ? '0' : '1',
     IST402_TEST_MARKET_DATA: live ? '0' : '1', IST402_TEST_SINGLE_SUBSCRIPTION: live ? '1' : '0',
     IST402_OBSERVATIONS_DB: join(directory, 'observations.sqlite3') },
   cwd: root, stdio: 'inherit', windowsHide: true,
@@ -157,27 +163,36 @@ try {
     const messages = panel.getByRole('list', { name: 'Chat messages' }).locator(':scope > li')
     const send = async (value, count) => {
       await panel.getByRole('textbox', { name: 'Message' }).fill(value)
-      await panel.getByRole('button', { name: 'Send', exact: true }).click()
+      const [response] = await Promise.all([
+        page.waitForResponse(res => new URL(res.url()).pathname === '/api/chart-chat', { timeout: 80000 }),
+        panel.getByRole('button', { name: 'Send', exact: true }).click(),
+      ])
+      if (!response.ok()) assert.fail(`Chart chat returned HTTP ${response.status()}: ${await response.text()}`)
       await messages.nth(count - 1).waitFor({ timeout: 80000 })
       return messages.nth(count - 1)
     }
     const assess = async (turn, clock) => {
       await turn.getByText('Chart assessment used', { exact: true }).click()
-      await turn.getByText(new RegExp(`${clock}:00Z.*(LONG|SHORT|WAIT) · Choice probability`)).waitFor()
+      const pattern = new RegExp(`${clock}:00Z.*(LONG|SHORT|WAIT) · Choice probability`)
+      const result = turn.getByText(pattern)
+      await result.waitFor()
+      return (await result.innerText()).match(pattern)[1]
     }
     await inspect.selectOption({ label: '2026-11-09 14:31:00 UTC' })
     const rules = await send('What does WAIT mean under the chart assessment rules?', 1)
     await rules.getByText('Rules used', { exact: true }).waitFor()
     assert.equal(await rules.getByText('Chart assessment used', { exact: true }).count(), 0)
-    await assess(await send('Assess the currently attached chart and report its chart time.', 2), '14:31')
+    const earlier = await assess(await send('Assess the currently attached chart and report its chart time.', 2), '14:31')
     await inspect.selectOption({ label: '2026-11-09 14:32:00 UTC' })
-    const compare = await send('Assess the currently attached chart and compare the result with your earlier assessment. Include both UTC chart times.', 3)
-    await assess(compare, '14:32')
-    const reply = await compare.locator(':scope > p').nth(1).innerText()
-    assert.match(reply, /14:31/)
-    assert.match(reply, /14:32/)
+    const compare = await send('Assess the currently attached chart and compare it with your earlier assessment. Put each UTC chart time and its exact choice together on its own line.', 3)
+    const current = await assess(compare, '14:32')
+    const reply = await compare.locator(':scope > p').nth(1).textContent()
+    assert.match(reply, new RegExp(`14:31[^\\n]*\\b${earlier}\\b`, 'i'))
+    assert.match(reply, new RegExp(`14:32[^\\n]*\\b${current}\\b`, 'i'))
     assert.equal(await page.getByRole('table', { name: 'Paper order history' }).count(), 0)
-    console.log('PASS: live SDK rules and assessment tools, two frozen chart times, no simulated order')
+    assertEmptyChatLedger()
+    assert.deepEqual(errors, [])
+    console.log('PASS: live SDK rules and assessments, both chart times and choices match, no stored order or fill')
   } else if (chat) {
     await page.getByText('AAPL · Synthetic one-minute sample', { exact: true }).waitFor()
     const panel = page.getByRole('region', { name: 'Chart chat' })
@@ -205,6 +220,7 @@ try {
     await send('Compare the two assessments')
     await panel.getByText('No prior assessment.').waitFor()
     assert.equal(await page.getByRole('table', { name: 'Paper order history' }).count(), 0)
+    assertEmptyChatLedger()
     assert.equal(errors.length, 0)
     console.log('PASS: browser chart chat rules, frozen times, comparisons, fresh chat, and worker failure with stub worker')
   } else if (demo) {
@@ -677,7 +693,9 @@ print(json.dumps({"cash": cash, "shares": shares, "fills": fills}))
       ]
       const markers = page.getByRole('list', { name: 'Crossover markers' })
       const apply = page.getByRole('button', { name: 'Apply SMA crossover' })
+      const next = page.getByRole('button', { name: 'Next observation' })
       const orders = page.getByRole('table', { name: 'Paper order history' })
+      const balances = page.getByLabel('Paper balances')
       await page.getByRole('button', { name: 'Start replay' }).press('Enter')
       for (const [index, [short, long, signals]] of expected.entries()) {
         if (index) await page.getByRole('button', { name: 'Next observation' }).press('Enter')
@@ -690,21 +708,49 @@ print(json.dumps({"cash": cash, "shares": shares, "fills": fills}))
           await apply.click()
           await page.getByText('No confirmed crossover on this candle.').waitFor()
         } else if (index === 4) {
-          await apply.click()
+          const crossoverRoute = '**/api/paper/crossover'
+          const queued = Promise.withResolvers()
+          await page.route(crossoverRoute, async route => {
+            await queued.promise
+            await route.continue()
+          })
+          try {
+            await Promise.all([page.waitForRequest(crossoverRoute), apply.click()])
+            await page.getByText('Submitting paper order…', { exact: true }).waitFor()
+            await next.evaluate(button => button.click())
+            assert.equal(await next.isDisabled(), true, 'Replay controls must wait while an order is being queued')
+          } finally {
+            queued.resolve()
+          }
           await orders.getByText('pending', { exact: true }).waitFor()
+          assert.equal(await page.getByText(/Observation 5 of 8/).count(), 1,
+            'Replay advanced before its crossover order was queued')
+          await page.unroute(crossoverRoute)
+          assert.deepEqual(await balances.getByRole('definition').allTextContents(), ['$1,000.00', '0'])
           await apply.click()
           await page.getByText('This crossover already has a paper order.').waitFor()
           assert.equal(await orders.locator('tbody tr').count(), 1)
         } else if (index === 5) {
           await orders.getByText('$7.00', { exact: true }).waitFor()
+          assert.deepEqual(await balances.getByRole('definition').allTextContents(), ['$993.00', '1'])
         } else if (index === 6) {
           await apply.click()
           await orders.getByText('pending', { exact: true }).waitFor()
         } else if (index === 7) {
           await orders.getByText('$100.00', { exact: true }).waitFor()
-          await page.getByRole('definition').getByText('$1,093.00', { exact: true }).first().waitFor()
+          assert.deepEqual(await balances.getByRole('definition').allTextContents(), ['$1,093.00', '0'])
+          await page.getByRole('table', { name: 'Profit and loss history' })
+            .locator('td:nth-child(8)').filter({ hasText: /^\$93\.00$/ }).first().waitFor()
         }
       }
+      await page.getByLabel('Starting cash (USD)').fill('100')
+      await page.getByLabel('Shares per buy').fill('2')
+      await page.getByRole('button', { name: 'Run backtest', exact: true }).click()
+      await page.getByText(/Ending equity \$96\.00.*Return -4\.00%/).waitFor()
+      const historicalOrders = page.getByRole('table', { name: 'Simulated orders' })
+      await historicalOrders.getByRole('row').filter({ hasText: /buy.*filled.*\$10\.00/ }).waitFor()
+      await historicalOrders.getByRole('row').filter({ hasText: /sell.*filled.*\$8\.00/ }).waitFor()
+      assert.deepEqual(await balances.getByRole('definition').allTextContents(), ['$1,093.00', '0'])
       await markers.getByText(/Upward crossover.*15:04:00 UTC/).waitFor()
       await markers.getByText(/Downward crossover.*15:06:00 UTC/).waitFor()
       assert.ok(await page.locator('.candle-chart__plot canvas').count() > 0)
@@ -729,7 +775,7 @@ print(json.dumps({"cash": cash, "shares": shares, "fills": fills}))
       await assertDisplayed('Replay SMA', '9')
       assert.equal(count(), 8)
       assert.deepEqual(errors, [])
-      console.log('PASS: Edge SMA warm-up gaps, two crossover markers, unfinished candle, and window changes')
+      console.log('PASS: Edge SMA crossover, delayed order, replay fills and P&L, independent backtest, and indicator controls')
     } else {
       for (let pass = 0; pass < 2; pass++) {
         await page.getByRole('button', { name: 'Start replay' }).press('Enter')
@@ -821,14 +867,35 @@ print(json.dumps({"cash": cash, "shares": shares, "fills": fills}))
     assert.equal(await page.getByLabel('Inspect candle').locator('option').count(), 3)
     assert.ok(await page.locator('.candle-chart__plot canvas').count() > 0)
 
-    const count = execFileSync(python, ['-B', '-c',
-      'import sqlite3,sys; db=sqlite3.connect(sys.argv[1]); print(db.execute("select count(*) from observations").fetchone()[0]); db.close()',
-      join(directory, 'observations.sqlite3')], { encoding: 'utf8' }).trim()
-    assert.equal(count, '4')
+    const readRows = () => JSON.parse(execFileSync(python, ['-B', '-c',
+      'import json,sqlite3,sys; db=sqlite3.connect(sys.argv[1]); print(json.dumps(db.execute("select id, source_time_ms, received_at_utc, source_json from observations order by id").fetchall())); db.close()',
+      join(directory, 'observations.sqlite3')], { encoding: 'utf8' }))
+    const saved = readRows()
+    assert.equal(saved.length, 4)
+    const [, sourceTime, receiptTime, payload] = saved.at(-1)
+    assert.equal(JSON.parse(payload).transport, 'http')
+    await mark('stale')
+    await page.getByText(/Yahoo Finance feed: stale/).waitFor()
     await mark('disconnect')
     await page.getByText(/Yahoo Finance feed: disconnected/).waitFor()
+    const displayed = value => new Date(value).toISOString().slice(0, 19).replace('T', ' ') + ' UTC'
+    const close = page.getByText('Close', { exact: true }).locator('..').locator('dd')
+    assert.equal(Number(await close.innerText()), 104)
+    await page.getByRole('button', { name: 'Replay recorded session' }).click()
+    await page.getByLabel('Recorded session').locator('option').first().waitFor({ state: 'attached' })
+    await page.getByRole('button', { name: 'Start replay' }).click()
+    await page.getByText(/Observation 1 of 4/).waitFor()
+    for (let step = 2; step <= 4; step += 1) {
+      await page.getByRole('button', { name: 'Next observation' }).click()
+      await page.getByText(new RegExp(`Observation ${step} of 4`)).waitFor()
+    }
+    const frame = await page.getByText(/Observation 4 of 4/).innerText()
+    assert.ok(frame.includes('Source ' + displayed(sourceTime)), frame)
+    assert.ok(frame.includes('Received ' + displayed(receiptTime)), frame)
+    assert.equal(Number(await close.innerText()), 104)
+    assert.deepEqual(readRows(), saved)
     assert.deepEqual(errors, [])
-    console.log('PASS: Edge timeframe, aligned chart, updated and appended candles, SQLite rows, and upstream disconnect')
+    console.log('PASS: chart updates, stale and disconnected states, same-recording replay, and unchanged SQLite rows')
   }
 } catch (error) {
   if (page) console.error(await page.locator('body').innerText())

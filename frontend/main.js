@@ -1,5 +1,4 @@
 import CandleChart from './candle-chart.mjs'
-import BacktestPanel from './backtest-panel.mjs'
 import { createApp, h, ref } from 'vue'
 import './backtest.css'
 
@@ -19,12 +18,12 @@ createApp({
       }
     }
 
-    return () => [
-      h('h1', 'Assignment 4'),
+    return () => h('main', { class: 'workstation' }, [
       h(CandleChart),
-      h(BacktestPanel),
-      h('button', { type: 'button', onClick: checkHealth }, 'Check backend status'),
-      h('p', { role: 'status' }, status.value),
-    ]
+      h('footer', { class: 'workstation-footer' }, [
+        h('button', { type: 'button', onClick: checkHealth }, 'Check backend status'),
+        h('p', { role: 'status' }, status.value),
+      ]),
+    ])
   },
 }).mount('#app')

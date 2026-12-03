@@ -312,3 +312,52 @@ The Agents SDK is absent from the active Python environment. Its classroom versi
 - The Edge workstation suite passed seven scenarios. The paper strategy queued the upward order, ignored a duplicate, filled on the next eligible replay observation, and closed at the downward crossover. The separate P&L acceptance scenario checked all five expected valuations in Edge and SQLite across a restart.
 - Ran the backtest acceptance scenario using the saved November 13 AAPL CSV. The dashboard showed 42 account valuations, 15 fills, $1,002.34 ending equity, and 0.23% return on $1,000 starting cash. The earlier hand-worked loss also matched.
 - GitHub Actions now runs the four unit tests and the seven browser scenarios on pushes and pull requests. Check the remote run on the candidate commit separately from these local results.
+
+## Prompt 16 — Market workstation frontend refresh
+
+- `node node_modules/vite/bin/vite.js build` from `frontend` and `git diff --check` passed. `python -B -m unittest -v scripts.test_part_4_2` passed all four checks.
+- The initial Edge request reached an older frontend on port 5173. The preview on port 5174 served the updated code. Its default view displayed the stored AAPL quote time and disabled status. The Sample check used an empty controlled socket because the local backend has stored Yahoo candles.
+- Edge advanced a recorded replay from observations one through five by keyboard and returned to Sample. The desktop SMA inputs stayed inside the inspector, and at 390 px the page fit the viewport. A controlled Yahoo snapshot showed Live and a forming candle, advanced the displayed source timestamp, then showed **Live · last received** after disconnect. This UI check used fixture messages and the local preview kept its feed disabled.
+- `node frontend/scripts/smoke-workstation.mjs` passed all seven scenarios after the final layout adjustments. The browser checks covered SMA and replay, paper accounting, backtesting, chart assessment, chat with a stub worker, paper automation, and voice failure handling.
+
+## Prompt 17 — Live classroom rule examples
+
+The inherited process configuration returned HTTP 401 on the first synthetic case. Retrying with the course app’s existing local configuration authenticated successfully. Four live `assess_prepared` requests each used a synthetic PNG with two completed one-minute candles. The first open and close were 94 and 99, then 100 and 106, for the LONG case. The SHORT case used 106 to 101 and 100 to 95. The mixed case used 94 to 99 and 100 to 95. The stale case reused the LONG image with `is_stale=true` in the metadata. OpenAI returned LONG at 98%, SHORT at 98%, WAIT at 97%, and WAIT at 100%, respectively. This check covers the live provider and response mapping. The earlier browser capture and stubbed failure checks cover the application flow. These probabilities refer to the model’s choices on these fixtures.
+
+The stubbed conversation bridge and four Part 4.2 unit tests passed again. The Agents SDK remains absent from the Python environment. The live browser command is `node frontend/scripts/smoke-live.mjs --chart-chat-live` after the isolated worker is installed and the provider configuration is loaded.
+
+## Prompt 18 — Chart chat acceptance evidence
+
+Updated the live browser scenario to compare each time and choice in the reply with the corresponding tool result. Both chat scenarios now verify that SQLite contains zero paper orders and fills. The synthetic live scenarios start the standard FastAPI server with Yahoo disabled. The prior launcher selected a feed fixture that forced Yahoo on.
+
+`node frontend/scripts/smoke-live.mjs --chart-chat` passed in Edge with the stub worker and the SQLite assertions. `node frontend/scripts/smoke-live.mjs --chart-chat-live` reached the standard FastAPI server and returned HTTP 503, **The project’s Agents SDK environment is unavailable**, on the first chat request. This verifies that the test reaches the SDK gate and reports its failure. The live comparison remains open until the worker is available.
+
+With the existing course provider configuration, `node frontend/scripts/smoke-live.mjs --classroom-assessment` passed using the corrected launcher. The browser showed WAIT with a 60.0% choice probability at 14:32 UTC on the synthetic chart and showed an empty order history.
+
+## Prompt 19 — Replay crossover through backtest
+
+The original sequential SMA smoke test passed. In a second run, delaying the crossover request and immediately pressing Next let the chart move from observation 5 to observation 6 while the order was still being submitted. The pending order appeared after the replay step processed its price. The new regression failed with `Replay advanced before its crossover order was queued`.
+
+Replay controls now wait while the paper order is being submitted. The account shows a submission status until the request settles. After the repair, Edge kept observation 5 in place, queued one buy, and ignored a duplicate request. Observation 6 filled one share at $7 and displayed $993 cash and one share. The close filled at $100 on observation 8, leaving $1,093 cash, zero shares, and $93 realized P&L. In the same browser session the synthetic backtest bought at $10, sold at $8, and ended at $96 with a −4.00% return. The replay balance remained $1,093.
+
+The recorded AAPL backtest passed separately with 42 valuations, 15 fills, and $1,002.34 ending equity. The four Part 4.2 unit tests, production build, all seven scenarios in `node frontend/scripts/smoke-workstation.mjs`, and the final focused run with the crossover request held until the button check passed.
+
+## Prompt 20 — Yahoo Finance live configuration
+
+Created the ignored project-root `.env` with `IST402_YAHOO_LIVE=1`. `python-dotenv` parsed the setting, and the active interpreter imported the pinned `yfinance` version 1.8.0. The workstation uses Yahoo Finance's WebSocket through `AsyncWebSocket` without an API key. An existing process variable takes precedence over `.env`.
+
+On December 2 after the regular Nasdaq session, `python -B -m backend.yahoo_probe AAPL --timeout 15` reported that the connection opened, then exceeded its deadline before receiving a quote. The probe ran without a database target. A regular-session run still needs to verify a fresh quote, the chart update, the deliberate upstream outage, and replay of the same recording.
+
+## Prompt 21 — Yahoo Finance HTTP polling
+
+Upstream quote collection now uses the pinned `yfinance` package over HTTPS. It reads the regular-market price, source timestamp, and cumulative volume when present, then samples a new quote about every 30 seconds. A provider response older than 120 seconds sets the stale status without creating a new observation. The SQLite replay format stays compatible with previously stored quote rows. The local `.env` uses `IST402_YAHOO_LIVE=1`, and the matching `.env.example` contains no credentials.
+
+The first real HTTP probe reached Yahoo but exposed a timestamp conversion issue. `yfinance` presents the provider epoch as a timezone-aware timestamp. After normalizing it, the December 2 after-hours probe returned AAPL at $350.95 with a cumulative volume of 30,771,773 and `fresh: false`. This verified HTTP retrieval and stale detection. It did not record the cached quote. All six unit tests passed, including the two HTTP timestamp, volume, and freshness checks.
+
+In Edge, the initial simulated outage check found that reconnect attempts replaced the disconnected state before the test could observe it. The worker now retains the disconnected state until a successful poll and waits before retrying. The rerun passed the chart update, new candle, SQLite rows, and upstream disconnect checks. The separate legacy replay run passed twice through the same fixture, preserved SQLite rows, and reproduced the late quote and volume. A regular-session run still needs to verify a fresh HTTP quote through the chart, outage, and replay together.
+
+## Prompt 22 — Part 4.1 and 4.2 acceptance review
+
+The controlled Edge scenario now follows the same four HTTPS-shaped observations through the chart, a stale event, an upstream disconnect, and replay. Observation 4 displayed the same close of 104 and matched the source and receipt timestamps stored in SQLite. A read after replay matched all four saved rows, including timestamps and source payloads. The test passed locally and was added to the local GitHub Actions configuration.
+
+All six unit tests, seven workstation browser scenarios, and the production build passed. The recorded AAPL CSV again showed 42 valuations, 15 fills, and $1,002.34 ending equity in Edge.

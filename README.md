@@ -64,7 +64,11 @@ Install the calendar package in the existing Python environment with `python -m 
 
 ## Live chart
 
-Enable the Yahoo Finance feed before starting the backend with `$env:IST402_YAHOO_LIVE = '1'` in PowerShell. Open the Vue page to see AAPL, choose a timeframe, and inspect a candle. The chart starts with synthetic data until it has stored Nasdaq regular-session candles. The Yahoo status and the age of the most recent source observation appear above the chart. Set `IST402_OBSERVATIONS_DB` before starting FastAPI to use a different local SQLite file.
+1. From the project root, copy `.env.example` to `.env` if `.env` does not exist. In an existing `.env`, set `IST402_YAHOO_LIVE=1`. A PowerShell environment variable with the same name takes precedence. Yahoo Finance access through `yfinance` uses no account or API key.
+2. During a regular Nasdaq session, run `python -B -m backend.yahoo_probe AAPL --timeout 25`. A successful response with `fresh: true` confirms a recent quote. The probe leaves SQLite untouched unless you supply `--database`.
+3. Restart FastAPI and open the Vue app. FastAPI polls Yahoo over HTTPS about every 30 seconds and sends chart updates to Vue over the workstation's own WebSocket. The chart shows the provider, last saved quote time, and feed status. It uses synthetic candles until recorded regular-session candles are available. Set `IST402_OBSERVATIONS_DB` before starting FastAPI to select a different SQLite file.
+
+Polling samples the latest regular-market price and timestamp. A candle built from these samples can miss intraminute highs and lows. Volume remains an estimate from Yahoo's cumulative count where provided. Quotes older than two minutes are shown as stale and skipped by the recorder. On an HTTP error, the feed reports disconnected and retries with backoff. The last saved chart remains available for replay.
 
 Run the repeatable Edge test from the project root with `node frontend/scripts/smoke-live.mjs`. It launches both services on isolated ports, uses a temporary database and simulated upstream updates, and shuts down the test processes. Append `--live` for the separate live Yahoo check. That check requires a matching quote during the regular trading session.
 
@@ -96,7 +100,7 @@ In recorded replay, select a completed candle and choose **Apply SMA crossover**
 
 The **Historical SMA backtest** panel can run a synthetic example or an uploaded CSV with `timestamp`, `open`, and `close` columns. Use increasing one-minute timestamps with explicit time zones and completed bars. The backtest starts with its own balance, evaluates the signal at each close, and models zero-fee fills at the next available bar's open. Uploaded historical values may reflect later revisions. To reconstruct bars from the saved Yahoo recording using data available at each minute close, run `python -B -m scripts.export_recorded_backtest DB_PATH AAPL START_UTC END_UTC` and save the CSV output.
 
-The chart's streamed Yahoo volume is an estimate calculated from consecutive cumulative-counter observations. Selecting **Compare with Yahoo historical volume** on a completed one-minute candle fetches the separately published bar and displays its retrieval time. This comparison leaves recorded replay data intact.
+The chart estimates Yahoo volume from consecutive cumulative-counter observations. Selecting **Compare with Yahoo historical volume** on a completed one-minute candle fetches the separately published bar and displays its retrieval time. This comparison leaves recorded replay data intact.
 
 ### Classroom chart assessment and chat
 
@@ -104,7 +108,7 @@ The chart's streamed Yahoo volume is an estimate calculated from consecutive cum
 
 The chat worker uses an isolated `.agent-venv` (or the interpreter provided by `IST402_AGENT_PYTHON`) and the backend's `OPENAI_API_KEY`. The isolated environment needs `openai-agents==0.24.0` and `openai==3.52.0`. It runs `backend.agent_worker` without order tools. Each chat has its own history and lasts until FastAPI restarts or the app expires it. Use **New chat** to start an empty conversation.
 
-Run `python -B -m scripts.verify_backtest` and `python -B -m scripts.verify_chart_chat` for known results and conversation bridge checks. The browser suite also exercises replay SMA orders and the historical backtest panel. The bridge check uses a stub worker. A live chat requires the SDK installation, provider access, and a separate live verification.
+Run `python -B -m scripts.verify_backtest` and `python -B -m scripts.verify_chart_chat` for known results and conversation bridge checks. The browser suite also exercises replay SMA orders and the historical backtest panel. The bridge check uses a stub worker. Once the isolated worker and provider access are configured, run `node frontend/scripts/smoke-live.mjs --chart-chat-live` from the project root. It checks rule lookup, assessments at two chart times, their comparison in one conversation, and an empty order history.
 
 From the project root, run:
 
