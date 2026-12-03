@@ -419,3 +419,9 @@ At 18:05 UTC, the short SMA of 345.66 crossed above the long SMA of 345.6376. Th
 ### Prompt 26 — Release review
 
 The release check passed all eight unit tests, the controlled Part 4.3 API checks, all seven Edge workstation scenarios, the standalone feed and replay browser test, and the production build. The staged review included only project source, tests, configuration examples, and documentation. The working `.env`, SQLite data, and generated files were excluded. The report remains a draft pending the student's instructor-facing walkthrough and physical audio evidence.
+
+### Prompt 27 — Assignment verification follow-up
+
+The volume reference browser test initially failed before launch because it required a workstation-specific database path and made a live Yahoo history request. Its default mode now seeds four disposable observations and intercepts only the historical reference response. Edge confirmed that the selected historical request used the inspected candle's timestamp. The recorded estimate stayed at 11 shares when the separate 17-share reference and its retrieval timestamp appeared. The real recorded-volume comparison remains optional through `IST402_VOLUME_RECORDING`.
+
+All eight unit tests, both controlled Part 4.3 API cases, the expanded eight-scenario Edge suite, the standalone chart, outage and same-recording replay smoke test, and the Vite production build passed. The default sandbox prevented Edge startup, and the browser checks passed after rerunning with browser launch permission. The push workflow now builds the frontend and runs the expanded suite. These follow-up checks use fixtures. The earlier regular-session observations remain the live evidence, and physical voice playback and the final video remain open.

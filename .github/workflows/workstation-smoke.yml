@@ -25,6 +25,8 @@ jobs:
       - run: python -B -m scripts.verify_part_4_3
       - run: npm ci
         working-directory: frontend
+      - run: npm exec -- vite build
+        working-directory: frontend
       - run: npx playwright install --with-deps chromium
         working-directory: frontend
       - run: node frontend/scripts/smoke-workstation.mjs

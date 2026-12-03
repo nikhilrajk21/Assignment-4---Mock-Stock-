@@ -51,6 +51,7 @@ const sma = chartDecision || demo || process.argv.includes('--sma')
 const automation = process.argv.includes('--automation')
 const paper = process.argv.includes('--paper')
 const volumeReference = process.argv.includes('--volume-reference')
+const volumeRecording = volumeReference && process.env.IST402_VOLUME_RECORDING
 const replay = automation || paper || sma || volumeReference || process.argv.includes('--replay')
 if (replay) {
   execFileSync(python, ['-B', '-c', `
@@ -89,7 +90,7 @@ if sys.argv[2] == "automation":
         ("15:08:50", "15:09:00", 9, 1011),
         ("15:09:50", "15:10:00", 6, 1012),
     ]
-if sys.argv[2] == "volume-reference":
+if sys.argv[2] == "volume-reference" and os.environ.get("IST402_VOLUME_RECORDING"):
     fixture = []
     source = Path(os.environ["IST402_VOLUME_RECORDING"]).resolve()
     with sqlite3.connect(source.as_uri() + "?mode=ro", uri=True) as db:
@@ -269,6 +270,12 @@ try {
     })
     console.log('Recorded Part 4.2 demonstration')
   } else if (volumeReference) {
+    const timestamp = volumeRecording ? '2026-11-13 16:20:00' : '2026-11-09 15:00:00'
+    const retrievedAt = '2026-11-09T16:00:00Z'
+    if (!volumeRecording) {
+      await page.route('**/api/volume-reference?*', route =>
+        route.fulfill({ json: { volume: 17, retrieved_at: retrievedAt } }))
+    }
     await page.getByRole('button', { name: 'Replay recorded session' }).click()
     await page.getByLabel('Recorded session').locator('option').first().waitFor({ state: 'attached' })
     await page.getByRole('button', { name: 'Start replay' }).press('Enter')
@@ -279,12 +286,17 @@ try {
       await page.getByRole('button', { name: 'Next observation' }).press('Enter')
       await page.getByText(new RegExp(`Observation ${step} of ${total}\\b`)).waitFor()
     }
-    await page.getByLabel('Inspect candle').selectOption({ label: '2026-11-13 16:20:00 UTC' })
+    await page.getByLabel('Inspect candle').selectOption({ label: timestamp + ' UTC' })
     const estimate = page.getByText('Volume', { exact: true }).locator('..').locator('dd')
     const original = await estimate.innerText()
+    if (!volumeRecording) assert.equal(original, '11 shares')
+    const comparison = page.waitForRequest(request => new URL(request.url()).pathname === '/api/volume-reference')
     await page.getByRole('button', { name: 'Compare with Yahoo historical volume' }).click()
+    const requestUrl = new URL((await comparison).url())
+    assert.equal(Date.parse(requestUrl.searchParams.get('timestamp')), Date.parse(timestamp.replace(' ', 'T') + 'Z'))
     const history = page.getByText(/Yahoo historical volume: [0-9,]+ shares · Retrieved/)
     await history.waitFor({ timeout: 30000 })
+    if (!volumeRecording) assert.equal(await history.innerText(), `Yahoo historical volume: 17 shares · Retrieved ${retrievedAt}`)
     assert.equal(await estimate.innerText(), original)
     console.log('PASS: recorded volume retained:', original, '·', await history.innerText())
   } else if (process.argv.includes('--classroom-assessment')) {

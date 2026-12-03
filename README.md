@@ -78,6 +78,8 @@ Use a new `IST402_OBSERVATIONS_DB` path for the demo account. Launch during the 
 
 Under **Discuss a decision**, refresh and select the history's decision ID. Expand **View saved chart and decision** to inspect the exact PNG, symbol, interval, cutoff, source time and explanation. Ask chat what happened to the account with the saved decision attached and the current chart unchecked. Saved-decision chat uses the Responses API directly. Start voice, ask about the same result, compare the audible reply with the ledger, then end voice and check microphone release.
 
+For the 30–60 second submission video, show the regular-session source time and completed candle, the SMA signal and reviewed paper outcome, and the matching saved chart and grounded response. Include a short two-way voice exchange and say why replay waits for a reviewed decision. Show or link evidence of the live feed entering a visible outage and replaying the same saved observations, with each mode identified on screen.
+
 For a separate disposable market-hours check, run `node frontend/scripts/smoke-live.mjs --live-workflow`. It prints the decision and linked SQLite outcome and waits up to 20 minutes after the first quote for a checked fill and skip. The market and model determine whether either occurs. This test removes its temporary database at exit. Use the normal workstation for a lasting demo record.
 
 Run the repeatable Edge test from the project root with `node frontend/scripts/smoke-live.mjs`. It launches both services on isolated ports, uses a temporary database and simulated upstream updates, and shuts down the test processes. Append `--live` for the separate live Yahoo check. That check requires a matching quote during the regular trading session.
@@ -87,6 +89,8 @@ Run the repeatable Edge test from the project root with `node frontend/scripts/s
 With the Yahoo feed disabled, open Vue and choose **Replay recorded session**. Select a stored symbol and session, adjust the UTC range if needed, and choose **Start replay**. Use **Next observation** and **Previous observation** to follow the original receipt order. The chart shows both source and receipt time. Select **Return to market chart** to leave replay.
 
 Run the disposable replay browser check with `node frontend/scripts/smoke-live.mjs --replay`.
+
+Run `node frontend/scripts/smoke-live.mjs --volume-reference` to check that a historical reference displays its retrieval time and leaves the recorded volume unchanged. The default check uses a disposable recording and a controlled reference response. To repeat the original Yahoo comparison, set `IST402_VOLUME_RECORDING` to the SQLite recording that contains the November 13, 2026 AAPL session around 16:20 UTC. That mode requests Yahoo historical volume and depends on provider availability.
 
 ## Paper account
 

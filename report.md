@@ -1,6 +1,6 @@
 # Assignment 4.3 — Live decisions and simulated outcomes
 
-**Submission draft.** Demonstration video, physical microphone and speaker testing, and the separate instructor-facing vision walkthrough are pending.
+**Submission draft.** The demonstration video and physical microphone and speaker test are deferred. The instructor-facing vision walkthrough will be included in the video.
 
 - **Software release:** [`1659ccf406a00b175dec8327d7d9ecf74951b107`](https://github.com/nikhilrajk21/Assignment-4---Mock-Stock-/commit/1659ccf406a00b175dec8327d7d9ecf74951b107)
 - **GitHub Actions:** [Workstation smoke test passed for the software release](https://github.com/nikhilrajk21/Assignment-4---Mock-Stock-/actions/runs/47187018645)
@@ -18,6 +18,10 @@ The Vue workstation plots regular-session AAPL candles from Yahoo Finance WebSoc
 
 ## Controlled tests and design revision
 
+The cumulative workstation retains two completed-candle SMAs, the replay crossover strategy, and an independent historical backtest. A hand-calculated SMA reference matched batch and incremental calculation. The historical AAPL acceptance case produced 42 account valuations, 15 simulated fills, and $1,002.34 final equity from $1,000. The result depends on the partial recording, the selected SMA windows, and the modeled fills and costs. [Part 4.2 verification](https://github.com/nikhilrajk21/Assignment-4---Mock-Stock-/blob/1659ccf406a00b175dec8327d7d9ecf74951b107/docs/verification.md#L309)
+
+Replay preserves the volume estimate based on the recorded Yahoo share counter. The later Yahoo candle volume has its own retrieval timestamp and neither replaces replay volume nor enters replay decisions. In the recorded AAPL comparison two of 40 paired minutes matched exactly. The repeatable browser test uses a controlled historical reference and verifies that the replay estimate stays unchanged. [Recorded volume comparison](https://github.com/nikhilrajk21/Assignment-4---Mock-Stock-/blob/1659ccf406a00b175dec8327d7d9ecf74951b107/docs/verification.md#L302)
+
 I delayed the automation request in a controlled browser test. **Next observation** stayed enabled, so replay could expose the next price before automation queued the checked order. The revised controls wait for analysis before allowing replay to advance. The regression holds the request open, asserts that Next is disabled, then verifies the fill at the next eligible observation. Controlled checks also covered a reviewer veto, malformed and unavailable provider responses, stale observations, and microphone failure handling. The release suite passed eight unit tests, the controlled API and browser checks, and the production build. [Replay code](https://github.com/nikhilrajk21/Assignment-4---Mock-Stock-/blob/1659ccf406a00b175dec8327d7d9ecf74951b107/frontend/paper-automation.mjs#L110) · [Browser regression](https://github.com/nikhilrajk21/Assignment-4---Mock-Stock-/blob/1659ccf406a00b175dec8327d7d9ecf74951b107/frontend/scripts/smoke-live.mjs#L345) · [Release review](https://github.com/nikhilrajk21/Assignment-4---Mock-Stock-/blob/1659ccf406a00b175dec8327d7d9ecf74951b107/docs/verification.md#L419)
 
 Codex assisted with implementation, debugging, verification, and this report draft. OpenAI Decisions provided chart interpretation and the analyst and reviewer responses. OpenAI Responses supplied the read-only answer from the selected saved decision. The application limits trading to the local paper ledger. [AI-use disclosure](https://github.com/nikhilrajk21/Assignment-4---Mock-Stock-/blob/1659ccf406a00b175dec8327d7d9ecf74951b107/AI-USE.md#L11)
@@ -26,7 +30,7 @@ Codex assisted with implementation, debugging, verification, and this report dra
 
 Check out the software release above and follow the pinned setup instructions. Run the fixture tests first. For live verification, use a regular Nasdaq session and a configured local provider key. Fresh Yahoo quotes and completed candles are required for live decisions, and fills depend on the simulated strategy conditions. A fixture pass covers reproducible behavior under the configured test inputs. [Setup and smoke tests](https://github.com/nikhilrajk21/Assignment-4---Mock-Stock-/blob/1659ccf406a00b175dec8327d7d9ecf74951b107/README.md#L9) · [Live walkthrough](https://github.com/nikhilrajk21/Assignment-4---Mock-Stock-/blob/1659ccf406a00b175dec8327d7d9ecf74951b107/README.md#L75)
 
-**Video Link — Pending.** Add an accessible link to the 30–60 second demonstration after recording and checking playback access. Show the Yahoo source time, a completed candle and its SMAs, the reviewed outcome, and an explanation grounded in the saved decision. Include one design revision and the brief two-way audio exchange.
+**Video Link — Deferred.** Add an accessible link to the 30–60 second demonstration after recording and checking playback access. Show the Yahoo source time and the outage and same-recording replay evidence. Show a completed candle and its SMAs, the reviewed outcome, the corresponding chart image and a grounded explanation. Include one design revision and a brief two-way audio exchange.
 
-- **Physical microphone and speaker UAT — Pending.** Verify spoken input, audible replies, and microphone release on the demonstration device.
-- **Separate vision walkthrough — Pending.** Show the saved PNG, symbol, interval, and cutoff in the instructor-facing walkthrough. The live chart interpretation and checked outcome are recorded above.
+- **Physical microphone and speaker UAT — Deferred.** Verify spoken input, audible replies, and microphone release on the demonstration device.
+- **Vision walkthrough — Deferred to the demo.** Show the saved PNG, symbol, interval, and cutoff. The live chart interpretation and checked outcome are recorded above.
