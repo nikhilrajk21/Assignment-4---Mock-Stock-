@@ -199,7 +199,7 @@ export default {
         const snapshot = JSON.parse(event.data)
         if (snapshot.timeframe !== value || snapshot.symbol !== symbol) return
         feed.value = snapshot
-        if (!snapshot.sample_mode || snapshot.candles.length) {
+        if (!snapshot.sample_mode) {
           showSeries(snapshot.candles, snapshot.coverage, snapshot.source)
           if (!snapshot.candles.length) message.value = snapshot.source_time_ms == null
             ? 'Waiting for Yahoo observations.' : 'Waiting for regular-session candles.'
@@ -210,7 +210,7 @@ export default {
             const response = await fetch('/api/history?' + query, { signal: controller.signal })
             if (!response.ok) throw new Error('History request failed')
             const history = await response.json()
-            if (!controller.signal.aborted && feed.value.sample_mode && !feed.value.candles.length) {
+            if (!controller.signal.aborted && feed.value.sample_mode) {
               showSeries(history.candles, history.coverage, value === '1m' ? 'Synthetic one-minute sample' : 'Synthetic sample')
             }
           } catch {
@@ -242,7 +242,9 @@ export default {
         if (!response.ok) throw new Error('Session lookup failed')
         sessions.value = await response.json()
         if (!controller.signal.aborted && sessions.value.length) chooseSession(0)
-        if (!controller.signal.aborted && !sessions.value.length) message.value = 'No recorded observations.'
+        if (!controller.signal.aborted && !sessions.value.length) {
+          message.value = 'No recorded observations. Return to the market chart to use the sample when the Yahoo feed is disabled.'
+        }
       } catch {
         if (!controller.signal.aborted) message.value = 'Could not load recorded sessions.'
       }
@@ -350,7 +352,7 @@ export default {
     function renderHeader() {
       const ticker = replay.value ? frame.value?.selection.symbol ?? replaySymbol.value : symbol
       const mode = replay.value ? 'Replay' : source.value.startsWith('Synthetic') ? 'Sample' : 'Live'
-      const quote = feed.value.source_time_ms
+      const quote = mode === 'Sample' ? null : feed.value.source_time_ms
       let modeLabel = mode
       if (mode === 'Live' && feed.value.upstream_transport === 'http') modeLabel = 'HTTPS diagnostic'
       else if (mode === 'Live' && quote == null) modeLabel = 'Waiting for live data'
@@ -369,7 +371,7 @@ export default {
           mode === 'Sample' && h('p', { class: 'market-note' }, 'Fixed example'),
           mode === 'Replay' && h('p', { class: 'market-note' }, 'Recorded observations advance one step at a time.'),
           !replay.value && h('p', { class: 'market-note', role: 'status' }, 'Yahoo Finance ' + feed.value.upstream_transport + ' feed: ' + feed.value.feed_status
-            + (quote == null ? ' · Awaiting source data'
+            + (mode === 'Sample' ? '' : quote == null ? ' · Awaiting source data'
               : ' · Last source observation ' + quoteAge(quote, now.value) + ' · '
               + utcLabel(new Date(quote).toISOString()))),
         ]),

@@ -51,8 +51,10 @@ class LiveFeed:
     def snapshot(self, symbol: str, timeframe: str) -> dict:
         cutoff = datetime.now(timezone.utc)
         observations = self.store.for_symbol(symbol)
-        sample_mode = self.status == "disabled" and os.getenv("IST402_TEST_MARKET_DATA") == "1"
-        if not sample_mode:
+        sample_mode = self.status == "disabled"
+        if sample_mode and os.getenv("IST402_TEST_MARKET_DATA") != "1":
+            observations = []
+        elif not sample_mode:
             observations = [row for row in observations if row.received_at >= self.started
                             and row.source.get("transport") == self.transport]
         minutes = aggregate_minutes(observations, as_of=cutoff)

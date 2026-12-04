@@ -16,6 +16,8 @@ pwsh -NoProfile -File .\scripts\check-proxy.ps1 -LeaveRunning
 
 This starts both services, checks the proxy, and leaves the services running. Open [the Vue frontend](http://127.0.0.1:5173/) to see the candle chart, aligned volume, and candle inspector.
 
+With `IST402_YAHOO_LIVE=0`, the market chart opens on the built-in synthetic candles even when SQLite has no recordings. At **1 minute**, select the completed **November 9, 2026, 14:32 UTC** candle and choose **Ask about chart** to create a decision for voice testing. The sample pairs synthetic market data with the configured model and live speech services. **Replay recorded session** uses observations already saved to SQLite.
+
 To stop both services, run the `Stop-Process -Id` command printed by the script with the process IDs for that run.
 
 For a repeatable HTTP check that stops both services when it finishes, omit `-LeaveRunning`.
@@ -77,6 +79,8 @@ The live chart and live decision snapshot use the latest observed regular sessio
 Use a new `IST402_OBSERVATIONS_DB` path for the demo account. Launch during the regular Nasdaq session with WebSocket enabled and a backend `OPENAI_API_KEY`. Let the one-minute chart accumulate completed candles and SMA values. Start **Paper automation** to review newly completed candles. The history shows the decision ID, proposal, reviewer verdict and fill or skip. An approved trade waits for a subsequent fresh WebSocket quote. Stop automation when the examples are captured.
 
 Under **Discuss a decision**, refresh and select the history's decision ID. Expand **View saved chart and decision** to inspect the exact PNG, symbol, interval, cutoff, source time and explanation. Ask chat what happened to the account with the saved decision attached and the current chart unchecked. Saved-decision chat uses the Responses API directly. Start voice, ask about the same result, compare the audible reply with the ledger, then end voice and check microphone release.
+
+Voice uses the selected saved decision even when the chart is empty or the market is closed. If Chrome offers multiple microphones, select the physical input before starting. If the list is missing, allow microphone access on the first attempt, then end the session and select a device. Wait for **Connected**, speak, and check for **Microphone input detected** and a **You** transcript. If an **Assistant** transcript appears without sound, check the audio player and system output device.
 
 For the 30–60 second submission video, show the regular-session source time and completed candle, the SMA signal and reviewed paper outcome, and the matching saved chart and grounded response. Include a short two-way voice exchange and say why replay waits for a reviewed decision. Show or link evidence of the live feed entering a visible outage and replaying the same saved observations, with each mode identified on screen.
 
