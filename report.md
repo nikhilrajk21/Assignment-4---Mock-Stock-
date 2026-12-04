@@ -39,3 +39,5 @@ Check out the submitted application commit and follow the pinned setup instructi
 I am recording the demonstration outside Nasdaq regular trading hours. The video uses a saved **synthetic replay fixture** for market observations and the configured live service for speech. It shows the completed-candle chart and SMAs, the saved chart image, the reviewed paper outcome, grounded interaction, and a brief design or verification decision. The separate regular-session evidence above documents the same decision workflow on fresh Yahoo Finance AAPL quotes, including a simulated fill. I can demonstrate the live-market path again during a regular trading session when fresh quotes are available.
 
 **Video link**
+https://drive.google.com/file/d/1XKMxmdW3g9YCjj5qan5FhGz6CoGqT6Ey/view?usp=sharing 
+
